@@ -42,6 +42,11 @@
 #' represent nutrient loading, the main control on bloom biomass, so they are
 #' modifiers of bloom risk.
 #'
+#' Non-potable supplies (`classification` "Non-Potable (NonPOT)") get `NA`
+#' for every value, since this indicator describes drinking-water quality.
+#' They are set to `NA` before standardizing, so they don't count in the
+#' rescaling or ranks of the other supplies.
+#'
 #' @references
 #' Joehnk, K. D., Huisman, J., Sharples, J., Sommeijer, B., Visser, P. M., &
 #' Stroom, J. M. (2008). Summer heatwaves promote blooms of harmful
@@ -56,9 +61,11 @@
 #' Reinl, K. L., et al. (2023). Blooms also like it cold. Limnology and
 #' Oceanography Letters, 8, 546-564. <https://doi.org/10.1002/lol2.10316>
 #'
-#' @param water_supplies sf object. The water supplies, with `wsd_source_id`
-#'   and `park_unit` columns, e.g. from [npswavacore::get_wsd()]. Only their IDs
-#'   are used, to pick rows from the processed files. Required.
+#' @param water_supplies sf object. The water supplies, with `wsd_source_id`,
+#'   `park_unit` and `classification` columns, e.g. from
+#'   [npswavacore::get_wsd()]. The IDs pick rows from the processed files and
+#'   `classification` marks the non-potable supplies. Stops with an error if
+#'   `classification` is missing. Required.
 #' @param temp_threshold_data String. The parent folder of the `SU`, `GDD10`
 #'   and `GSL` parquet folders from [process_temp_threshold_metrics()]. Stops
 #'   with an error if it doesn't exist or a folder's files lack the expected
@@ -144,6 +151,8 @@ calc_temp_threshold_exposure <- function(
       "wsd_source_id" %in% names(water_supplies),
     "water_supplies must include park_unit" =
       "park_unit" %in% names(water_supplies),
+    "water_supplies must include classification" =
+      "classification" %in% names(water_supplies),
     "historical must be length 2" = length(historical) == 2,
     "future must be length 2" = length(future) == 2,
     "save is TRUE but output_dir not provided" =
@@ -425,6 +434,20 @@ calc_temp_threshold_exposure <- function(
   # supply's percentile, 0-100). Only the scored change and the share of runs
   # showing an increase are rescaled, so nothing is counted twice when
   # indicators are combined.
+  # Non-potable supplies have no score: set every value to NA before
+  # standardizing, so they don't enter the rescaling or ranks.
+  nonpotable_ids <- water_supplies$wsd_source_id[
+    trimws(water_supplies$classification) %in% "Non-Potable (NonPOT)"
+  ]
+  value_cols <- setdiff(names(results), c("wsd_source_id", "park_unit"))
+  is_nonpotable <- results$wsd_source_id %in% nonpotable_ids
+  results[is_nonpotable, (value_cols) := NA]
+
+  if (verbose && any(is_nonpotable)) {
+    message("  Set values to NA for ", sum(is_nonpotable),
+            " non-potable supplies")
+  }
+
   final_results <- dplyr::as_tibble(results)
 
   for (spec in metric_spec) {

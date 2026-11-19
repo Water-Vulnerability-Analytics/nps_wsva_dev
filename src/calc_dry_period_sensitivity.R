@@ -15,9 +15,16 @@
 #' spells mean more sensitivity. Only the percent slope is standardized, so
 #' the days per year are not counted twice.
 #'
-#' @param water_supplies sf object. The water supplies, with `wsd_source_id`
-#'   and `park_unit` columns, e.g. from [npswavacore::get_wsd()]. Only their IDs
-#'   are used, to pick rows from the processed files. Required.
+#' Non-potable supplies (`classification` "Non-Potable (NonPOT)") get `NA`
+#' for every value, since this indicator describes drinking-water quality.
+#' They are set to `NA` before standardizing, so they don't count in the
+#' rescaling or ranks of the other supplies.
+#'
+#' @param water_supplies sf object. The water supplies, with `wsd_source_id`,
+#'   `park_unit` and `classification` columns, e.g. from
+#'   [npswavacore::get_wsd()]. The IDs pick rows from the processed files and
+#'   `classification` marks the non-potable supplies. Stops with an error if
+#'   `classification` is missing. Required.
 #' @param period_data String. The folder of parquet files from
 #'   [process_extreme_precip_data()]. Stops with an error if it doesn't exist
 #'   or the files lack the expected columns. Default:
@@ -83,6 +90,8 @@ calc_dry_period_sensitivity <- function(
       "wsd_source_id" %in% names(water_supplies),
     "water_supplies must include park_unit" =
       "park_unit" %in% names(water_supplies),
+    "water_supplies must include classification" =
+      "classification" %in% names(water_supplies),
     "historical must be length 2" = length(historical) == 2,
     "save is TRUE but output_dir not provided" =
       !save || !is.null(output_dir)
@@ -251,6 +260,20 @@ calc_dry_period_sensitivity <- function(
     },
     by = .(wsd_source_id, park_unit)
   ]
+
+  # Non-potable supplies have no score: set every value to NA before
+  # standardizing, so they don't enter the rescaling or ranks.
+  nonpotable_ids <- water_supplies$wsd_source_id[
+    trimws(water_supplies$classification) %in% "Non-Potable (NonPOT)"
+  ]
+  value_cols <- setdiff(names(summary_dt), c("wsd_source_id", "park_unit"))
+  is_nonpotable <- summary_dt$wsd_source_id %in% nonpotable_ids
+  summary_dt[is_nonpotable, (value_cols) := NA]
+
+  if (verbose && any(is_nonpotable)) {
+    message("  Set values to NA for ", sum(is_nonpotable),
+            " non-potable supplies")
+  }
 
   final_results <- summary_dt |>
     # Increasing historical CDD indicates greater sensitivity. Standardize
