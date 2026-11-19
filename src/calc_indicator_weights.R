@@ -154,13 +154,14 @@ calc_indicator_weights <- function(water_supplies,
     # its depth. is_gw_spring limits this to groundwater and spring source
     # types, so a surface-water supply flagged GWUDI keeps its own category.
     mutate(weight_category = case_when(is_gw_spring & gwudi == "yes" ~ "Springs & Shallow Groundwater",
-                                       source_type == 'spring' ~ "Springs & Shallow Groundwater",
+                                       source_type %in% c('spring', "shallow groundwater") ~ "Springs & Shallow Groundwater",
+                                       source_type == "deep groundwater" ~ "Deep Groundwater",
                                        source_type == 'river/stream' ~ "Streams & Rivers",
                                        source_type == 'rainwater' ~ "Rainwater",
                                        source_type == 'lake/reservoir' ~ "Lakes & Reservoirs",
                                        source_type == 'ocean' ~ "Ocean",
-                                       source_type %in% c("shallow groundwater", "deep groundwater", 'unknown groundwater') & raw_groundwater_depth_m < 30.5 ~ "Springs & Shallow Groundwater",
-                                       source_type %in% c("shallow groundwater", "deep groundwater", 'unknown groundwater') & raw_groundwater_depth_m >= 30.5 ~ "Deep Groundwater")) %>%
+                                       source_type == 'unknown groundwater' & raw_groundwater_depth_m < 30.5 ~ "Springs & Shallow Groundwater",
+                                       source_type == 'unknown groundwater' & raw_groundwater_depth_m >= 30.5 ~ "Deep Groundwater")) %>%
     select(wsd_source_id, weight_category)
   
   
