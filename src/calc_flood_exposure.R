@@ -180,8 +180,8 @@ calc_flood_exposure <- function(
   # model's historical run, and future years from its scenario runs.
   ws_ids <- unique(water_supplies$wsd_source_id)
 
-  annual_data <- flood_ds %>%
-    dplyr::select(dplyr::all_of(required_cols)) %>%
+  annual_data <- flood_ds |>
+    dplyr::select(dplyr::all_of(required_cols)) |>
     dplyr::filter(
       wsd_source_id %in% ws_ids,
       (
@@ -194,8 +194,8 @@ calc_flood_exposure <- function(
             year >= future_start_year &
             year <= future_end_year
         )
-    ) %>%
-    dplyr::collect() %>%
+    ) |>
+    dplyr::collect() |>
     data.table::as.data.table()
 
   if (!nrow(annual_data)) {
@@ -390,19 +390,19 @@ calc_flood_exposure <- function(
 
     if (!any(startsWith(names(final_results), prefix))) next
 
-    final_results <- final_results %>%
-      add_standardized_indicators(prefix) %>%
+    final_results <- final_results |>
+      add_standardized_indicators(prefix) |>
       add_standardized_indicators(
         paste0("raw_", label, "_models_showing_increase")
       )
   }
 
   # Step 8. Record which periods were compared, then save to CSV if asked.
-  final_results <- final_results %>%
+  final_results <- final_results |>
     dplyr::mutate(
       historical_period = paste0(hist_start_year, "-", hist_end_year),
       future_period = paste0(future_start_year, "-", future_end_year)
-    ) %>%
+    ) |>
     dplyr::select(wsd_source_id, park_unit, dplyr::everything())
 
   if (save) {

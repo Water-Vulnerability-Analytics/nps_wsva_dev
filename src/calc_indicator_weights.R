@@ -115,20 +115,20 @@ calc_indicator_weights <- function(water_supplies,
   # from the well-depth/modeled-WTD priority chain below; all other
   # (non-groundwater/spring) source types are hardcoded to a depth of 0.
   
-  all_supplies <- water_supplies %>%
-    sf::st_drop_geometry() %>%
+  all_supplies <- water_supplies |>
+    sf::st_drop_geometry() |>
     dplyr::select(wsd_source_id, park_unit, park_name, source_type,
-                  well_depth, gwudi) %>%
-    dplyr::mutate(well_depth = as.numeric(well_depth)) %>%
+                  well_depth, gwudi) |>
+    dplyr::mutate(well_depth = as.numeric(well_depth)) |>
     dplyr::distinct(wsd_source_id, .keep_all = TRUE)
   
   # Join modeled water table depth, then prefer the WSD's recorded well depth
   # (ground truth), assumed to sit 20% shallower than the well bottom, over
   # the modeled WTD.
   
-  results <- all_supplies %>%
-    dplyr::left_join(groundwater_data %>% dplyr::select(wsd_source_id, wtd_point_m),
-                     by = "wsd_source_id") %>%
+  results <- all_supplies |>
+    dplyr::left_join(groundwater_data |> dplyr::select(wsd_source_id, wtd_point_m),
+                     by = "wsd_source_id") |>
     dplyr::mutate(is_gw_spring = grepl("groundwater|spring", source_type),
                   well_depth_m = if_else((well_depth * 0.8 * 0.3048) >= 200, 200, (well_depth * 0.8 * 0.3048)),
                   raw_groundwater_depth_m = dplyr::case_when(!is_gw_spring ~ 0,
@@ -138,7 +138,7 @@ calc_indicator_weights <- function(water_supplies,
                   raw_groundwater_depth_source = dplyr::case_when(!is_gw_spring ~ "surface_zero",
                                                                   !is.na(well_depth_m) ~ "well_depth",
                                                                   !is.na(wtd_point_m) ~ "modeled_wtd",
-                                                                  .default = NA_character_)) %>%
+                                                                  .default = NA_character_)) |>
     
     # Bin the raw depth into a DRASTIC-style sensitivity score, then standardize
     # both the raw depth and the bin score separately
@@ -150,7 +150,7 @@ calc_indicator_weights <- function(water_supplies,
     #                                        between(raw_groundwater_depth_m, 15.2, 22.9) ~ .3,
     #                                        between(raw_groundwater_depth_m, 22.9, 30.5) ~ .2,
     #                                        raw_groundwater_depth_m >= 30.5 ~ .1,
-    #                                        .default = NA)) %>%
+    #                                        .default = NA)) |>
     # GWUDI groundwater and springs are checked first: groundwater under the
     # direct influence of surface water behaves like a shallow source whatever
     # its depth. is_gw_spring limits this to groundwater and spring source
@@ -163,7 +163,7 @@ calc_indicator_weights <- function(water_supplies,
                                        source_type == 'lake/reservoir' ~ "Lakes & Reservoirs",
                                        source_type == 'ocean' ~ "Ocean",
                                        source_type == 'unknown groundwater' & raw_groundwater_depth_m < 30.5 ~ "Springs & Shallow Groundwater",
-                                       source_type == 'unknown groundwater' & raw_groundwater_depth_m >= 30.5 ~ "Deep Groundwater")) %>%
+                                       source_type == 'unknown groundwater' & raw_groundwater_depth_m >= 30.5 ~ "Deep Groundwater")) |>
     select(wsd_source_id, weight_category)
   
   
