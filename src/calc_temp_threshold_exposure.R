@@ -210,15 +210,14 @@ calc_temp_threshold_exposure <- function(
   }
 
   # Step 3. The three measures (each also the name of its folder of processed
-  # files), the short name each gets in the output columns, and which kind of
-  # change is scored. All three are scored on the change in their own units
-  # (days, or degree-days), not on percent change: some cold mountain supplies
-  # have almost no days above 25 °C today, so even a small rise would look
-  # like an enormous percentage.
+  # files) and the short name each gets in the output columns. All three are
+  # scored on the change in their own units (days, or degree-days), not on
+  # percent change: some cold mountain supplies have almost no days above
+  # 25 °C today, so even a small rise would look like an enormous percentage.
   metric_spec <- list(
-    list(variable = "SU", label = "su", standardize = "absolute"),
-    list(variable = "GDD10", label = "gdd10", standardize = "absolute"),
-    list(variable = "GSL", label = "gsl", standardize = "absolute")
+    list(variable = "SU", label = "su"),
+    list(variable = "GDD10", label = "gdd10"),
+    list(variable = "GSL", label = "gsl")
   )
 
   # The columns that together identify one model run at one supply. The
@@ -235,7 +234,6 @@ calc_temp_threshold_exposure <- function(
   for (spec in metric_spec) {
     variable <- spec$variable
     label <- spec$label
-    standardize <- spec$standardize
     metric_dir <- file.path(temp_threshold_data, variable)
 
     if (!dir.exists(metric_dir)) {
@@ -348,17 +346,10 @@ calc_temp_threshold_exposure <- function(
         # Summarize the model runs for this supply. Rather than report an in-
         # between value that no model actually produced, we find the real run
         # closest to the low (10th percentile), middle (median) and high (90th
-        # percentile) projection. Runs are ranked on the change that gets
-        # scored, and the percentage is reported for the same run so the two
-        # can be read side by side.
-        rank_values <- if (identical(standardize, "percent")) {
-          metric_percent_change
-        } else {
-          metric_abs_change
-        }
-        # If ranking on percentages and no run has one (every past average was
-        # zero), rank on the change in units instead of returning nothing.
-        if (!any(is.finite(rank_values))) rank_values <- metric_abs_change
+        # percentile) projection. Runs are ranked on the change in units, and
+        # the percentage is reported for the same run so the two can be read
+        # side by side.
+        rank_values <- metric_abs_change
 
         change_quantiles <- stats::quantile(
           rank_values,
@@ -452,11 +443,7 @@ calc_temp_threshold_exposure <- function(
 
   for (spec in metric_spec) {
     label <- spec$label
-    prefix <- if (identical(spec$standardize, "percent")) {
-      paste0("raw_", label, "_percent_change_p")
-    } else {
-      paste0("raw_", label, "_change_p")
-    }
+    prefix <- paste0("raw_", label, "_change_p")
 
     if (!any(startsWith(names(final_results), prefix))) next
 
