@@ -13,19 +13,20 @@
 #'   surface water (`gwudi == "yes"`) is Springs & Shallow Groundwater,
 #'   whatever its depth, because it behaves like a shallow source. The flag is
 #'   ignored for other source types.
-#' - `"river/stream"`, `"lake/reservoir"`, `"rainwater"` and `"ocean"` map
-#'   directly to their category, and `"spring"` to Springs & Shallow
-#'   Groundwater.
-#' - `"shallow groundwater"`, `"deep groundwater"` and `"unknown groundwater"`
-#'   are split by depth to water: shallower than 30.5 m (100 ft) is Springs &
-#'   Shallow Groundwater, 30.5 m or deeper is Deep Groundwater. 100 ft is the
-#'   start of the deepest depth-to-water class in the DRASTIC groundwater
-#'   vulnerability rating (Aller et al. 1987).
-#' - Anything else (for example a groundwater supply with no depth that isn't
-#'   GWUDI) is `NA`.
+#' - The WSD's source type is used as given where it names a category:
+#'   `"river/stream"`, `"lake/reservoir"`, `"rainwater"` and `"ocean"` map
+#'   directly to their category, `"spring"` and `"shallow groundwater"` to
+#'   Springs & Shallow Groundwater, and `"deep groundwater"` to Deep
+#'   Groundwater. Depth never overrides these labels.
+#' - Only `"unknown groundwater"` is split by depth to water: shallower than
+#'   30.5 m (100 ft) is Springs & Shallow Groundwater, 30.5 m or deeper is
+#'   Deep Groundwater. 100 ft is the start of the deepest depth-to-water class
+#'   in the DRASTIC groundwater vulnerability rating (Aller et al. 1987).
+#' - Anything else is `NA`: other source types (for example `"consecutive"`
+#'   or `"reclaimed"`), and unknown groundwater with no depth that isn't GWUDI.
 #'
-#' Depth to water for groundwater and spring supplies is, in order of
-#' preference:
+#' Depth to water is used only to split unknown groundwater. It is, in order
+#' of preference:
 #' 1. the WSD's recorded `well_depth` (feet), assumed to sit 20% above the well
 #'    bottom (`well_depth * 0.8`), converted to meters and capped at 200 m;
 #' 2. otherwise, the modeled water table depth at the supply
@@ -33,8 +34,9 @@
 #'    random-forest water table depth model, Zenodo record 18504963,
 #'    <https://doi.org/10.1111/gwat.13362>).
 #'
-#' Other source types are given a depth of 0, which doesn't affect their
-#' category.
+#' The modeled depth is a fallback only; it never replaces a recorded well
+#' depth. Supplies that aren't groundwater or springs are given a depth of 0,
+#' which doesn't affect their category.
 #'
 #' @references
 #' Aller, L., Lehr, J. H., Petty, R., & Bennett, T. (1987). DRASTIC: A
