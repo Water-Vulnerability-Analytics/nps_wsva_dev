@@ -143,14 +143,14 @@ calc_indicator_weights <- function(water_supplies,
     # Bin the raw depth into a DRASTIC-style sensitivity score, then standardize
     # both the raw depth and the bin score separately
     
-    mutate(groundwater_drastic = case_when(between(raw_groundwater_depth_m, 0, 1.5) ~ 1,
-                                           between(raw_groundwater_depth_m, 1.5, 4.5) ~ .9,
-                                           between(raw_groundwater_depth_m, 4.5, 9.1) ~ .7,
-                                           between(raw_groundwater_depth_m, 9.1, 15.2) ~ .5,
-                                           between(raw_groundwater_depth_m, 15.2, 22.9) ~ .3,
-                                           between(raw_groundwater_depth_m, 22.9, 30.5) ~ .2,
-                                           raw_groundwater_depth_m >= 30.5 ~ .1,
-                                           .default = NA)) %>%
+    # mutate(groundwater_drastic = case_when(between(raw_groundwater_depth_m, 0, 1.5) ~ 1,
+    #                                        between(raw_groundwater_depth_m, 1.5, 4.5) ~ .9,
+    #                                        between(raw_groundwater_depth_m, 4.5, 9.1) ~ .7,
+    #                                        between(raw_groundwater_depth_m, 9.1, 15.2) ~ .5,
+    #                                        between(raw_groundwater_depth_m, 15.2, 22.9) ~ .3,
+    #                                        between(raw_groundwater_depth_m, 22.9, 30.5) ~ .2,
+    #                                        raw_groundwater_depth_m >= 30.5 ~ .1,
+    #                                        .default = NA)) %>%
     # GWUDI groundwater and springs are checked first: groundwater under the
     # direct influence of surface water behaves like a shallow source whatever
     # its depth. is_gw_spring limits this to groundwater and spring source
