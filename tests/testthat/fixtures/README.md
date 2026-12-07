@@ -17,6 +17,26 @@ Once development has moved off the playground, `b62f366` stops being the
 reference, and these tests either retire or become this repo's own
 regression baseline.
 
+### Cases baselined on this repo
+
+When the team changes a method on purpose, the old code can no longer be its
+reference. Such a case is marked `baseline = "nps_wsva_dev"` in
+`golden_cases.R`. Its golden file is made from this repo's `src/` by
+`make_golden_current.R`, and `make_golden.R` skips it and keeps its file.
+`test-golden.R` names the baseline in the test name ("matches its
+nps_wsva_dev baseline"). This is decision 60. npswavacore does the same with
+`baseline = "package"`, but there `make_golden.R` writes those cases too; here
+a separate script does, so one changed case can be rebuilt without the full
+run (about 27 GB of reads) and without re-baselining every other case and
+`inputs.rds` on today's data.
+
+| Case | Since | Why |
+| --- | --- | --- |
+| `calc_storm_surge_exposure` | 2026-12 | New method agreed by the team: SLOSH map exposure test, 75th percentile of the 4 models, no distance or elevation weight. |
+
+After changing one of these methods again, rerun `make_golden_current.R` and
+say so in the PR. Never rerun it just to make a failing test pass.
+
 The setup is copied from wavadeepdive's golden tests (which added `reads` and
 `keep` to npswavacore's), with three more pieces, described below:
 - saved inputs;
@@ -90,6 +110,15 @@ The setup is copied from wavadeepdive's golden tests (which added `reads` and
 
   Both were found on 2026-10-27, when the first golden run (made without these
   settings) failed on exactly those two cases.
+- `make_golden_current.R`: makes the golden files for the cases baselined on
+  this repo, from this repo's `src/`, with the same `inputs.rds`. It writes
+  `golden/<id>.rds`, `golden/golden_info_current.txt` (commit, data folder)
+  and `golden/golden_env_current.csv` (versions and checksums for those
+  cases). Run it after `make_golden.R`, from the repo root:
+
+  ```sh
+  WAVA_DATA_DIR="/path/to/shared/data" Rscript tests/testthat/fixtures/make_golden_current.R
+  ```
 - `golden/`: the saved results. Not in git for now; whether the outputs can go
   in this public repo is an open question for the team.
 

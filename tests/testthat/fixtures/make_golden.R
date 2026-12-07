@@ -30,6 +30,10 @@
 #
 # Only regenerate the golden files on purpose (e.g. the source data changed and
 # the team agreed); never to make a failing test pass.
+#
+# Cases marked `baseline = "nps_wsva_dev"` in golden_cases.R are skipped here:
+# the team changed their method, so make_golden_current.R makes them from this
+# repo's src/ instead. Their files are kept when golden/ is replaced.
 
 golden_commit <- "b62f366"
 
@@ -111,7 +115,12 @@ for (name in names(golden_inputs)) {
 saveRDS(inputs, file.path(out_dir, "inputs.rds"))
 info <- c(info, "")
 
-for (case in golden_cases) {
+# Cases baselined on this repo (`baseline = "nps_wsva_dev"`) are made by
+# make_golden_current.R; the old code doesn't have their method
+old_cases <- Filter(function(case) golden_baseline(case) == "old",
+                           golden_cases)
+
+for (case in old_cases) {
   message("Running ", case$id)
   warns <- character()
   value <- withCallingHandlers(
@@ -139,7 +148,8 @@ writeLines(info, file.path(out_dir, "golden_info.txt"))
 
 # Recorded after the cases ran, so packages they loaded are included
 packages <- sort(loadedNamespaces())
-data_files <- unique(c(golden_input_files, golden_data_files))
+data_files <- unique(c(golden_input_files,
+                       unlist(lapply(old_cases, function(case) case$reads))))
 env <- rbind(
   data.frame(item = "R", name = "R", value = as.character(getRversion())),
   data.frame(item = "package", name = packages,
@@ -152,8 +162,14 @@ env <- rbind(
 )
 utils::write.csv(env, file.path(out_dir, "golden_env.csv"), row.names = FALSE)
 
-# Every case ran: replace the old golden files with the new ones
-unlink(list.files(golden_dir, full.names = TRUE))
+# Every case ran: replace the old golden files with the new ones, keeping the
+# files make_golden_current.R wrote for the cases baselined on this repo
+current_ids <- setdiff(vapply(golden_cases, function(case) case$id, character(1)),
+                       vapply(old_cases, function(case) case$id, character(1)))
+keep_files <- c(paste0(current_ids, ".rds"), "golden_info_current.txt",
+                "golden_env_current.csv")
+old_files <- list.files(golden_dir)
+unlink(file.path(golden_dir, setdiff(old_files, keep_files)))
 dir.create(golden_dir, showWarnings = FALSE)
 copied <- file.copy(list.files(out_dir, full.names = TRUE), golden_dir)
 if (!all(copied)) stop("could not copy the golden files into ", golden_dir)
