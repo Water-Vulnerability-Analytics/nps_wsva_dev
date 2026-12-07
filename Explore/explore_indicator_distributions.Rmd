@@ -1,0 +1,530 @@
+---
+title: "Distributions of the Active App Indicators"
+author: "NPS Water Vulnerability"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    code_folding: hide
+params:
+  indicators_path: "../nps_wsva_app/app_data/final_indicators.csv"
+  details_path: "../nps_wsva_app/app_data/indicator_details.csv"
+  water_supplies_path: "../nps_wsva_app/app_data/water_supplies.csv"
+  calc_function_path: "../nps_wsva_app/calc_vulnerability_index.R"
+  bins: 40
+editor_options:
+  markdown:
+    wrap: 80
+---
+
+This notebook shows the probability density (PDF) and cumulative distribution
+(CDF) of every active indicator in the WSVA app, across all water supplies in
+`final_indicators.csv`, using the normalized values the index is built from.
+
+"Active" means every row of the app's `indicator_details.csv`, which lists the
+indicators with a status of Implemented or Provisional. Planned indicators
+(flood exposure, water quality, water rights, treatment type) are not in the app
+and are not shown.
+
+"Normalized" means the `norm_*` columns that `calc_vulnerability_index()`
+returns, scored nationally on all water supplies. Each raw indicator is min-max
+normalized to 0-1, flipped where low raw values are the vulnerable end, and
+multiplied by its model-agreement weight where it has one. So every plot is on
+0-1 and higher always means more vulnerable. These are the values the factors
+are built from.
+
+The notebook has four parts:
+
+1. **Normalized indicators**: the 23 scored indicators.
+2. **Model-agreement weights**: the 7 weights, which `calc_vulnerability_index()`
+   puts on 0-1 before applying them.
+3. **Average vulnerability score**: the exposure, sensitivity and vulnerability
+   scores of a made-up water supply with every indicator at its median, and
+   where it falls among the real water supplies.
+4. **Raw values**: a summary table of the indicators in their own units, for
+   reference.
+
+Each PDF is a histogram on the density scale with a kernel density line over it.
+The dashed line is the median. The subtitle gives the number of water supplies
+with a value, the number missing and the share of values that are exactly 0,
+since several indicators have a large spike at 0 that the density line smooths
+over. Nothing is written.
+
+# Setup
+
+The paths in `params` are relative to the `nps_wsva_dev` project root and are
+resolved with `here::here()`.
+
+```{r setup, message = FALSE, warning = FALSE}
+knitr::opts_chunk$set(warning = FALSE, message = FALSE)
+
+library(tidyverse)
+library(patchwork)
+library(knitr)
+
+EXPOSURE_COLOR    <- "#5B8C6E"
+SENSITIVITY_COLOR <- "#7C6FAD"
+WEIGHT_COLOR      <- "#B07D3A"
+
+theme_set(theme_minimal(base_size = 11))
+```
+
+```{r load-data}
+indicators <- read_csv(here::here(params$indicators_path), show_col_types = FALSE)
+details    <- read_csv(here::here(params$details_path), show_col_types = FALSE)
+
+# calc_vulnerability_index() picks the Water Supply branch by source type. The
+# norm_* columns used below don't depend on it, but the function needs the
+# column to run.
+source_types <- read_csv(here::here(params$water_supplies_path), show_col_types = FALSE) |>
+  select(wsd_source_id, source_type) |>
+  distinct(wsd_source_id, .keep_all = TRUE)
+
+indicators <- indicators |>
+  left_join(source_types, by = "wsd_source_id")
+
+source(here::here(params$calc_function_path))
+scored <- calc_vulnerability_index(indicators)
+
+missing_cols <- setdiff(details$raw_col, names(indicators))
+if (length(missing_cols) > 0) {
+  stop("These indicators are listed in indicator_details.csv but are not in ",
+       "final_indicators.csv: ", paste(missing_cols, collapse = ", "))
+}
+
+# Order: component, then factor, then the order indicator_details lists them in
+factor_order <- c("Water Supply", "Drought", "Demand", "Coastal", "Wildfire",
+                  "Temperature", "Flood", "Source Type")
+
+details <- details |>
+  mutate(
+    order     = row_number(),
+    factor    = factor(factor, levels = union(factor_order, unique(factor))),
+    component = factor(component, levels = c("Exposure", "Sensitivity")),
+    direction = str_extract(vulnerability_direction, "^[A-Za-z]+"),
+    color     = if_else(component == "Exposure", EXPOSURE_COLOR, SENSITIVITY_COLOR)
+  ) |>
+  arrange(component, factor, order)
+
+scored_details <- details |> filter(!is_weight)
+weight_details <- details |> filter(is_weight)
+
+cat(nrow(indicators), "water supplies;",
+    nrow(scored_details), "scored indicators;",
+    nrow(weight_details), "model-agreement weights\n")
+```
+
+```{r plot-functions}
+# One PDF and one CDF, side by side, for a single numeric vector.
+plot_pdf_cdf <- function(x, label, x_title, color, caption = NULL,
+                         x_limits = NULL) {
+  n_total <- length(x)
+  x       <- x[is.finite(x)]
+  n       <- length(x)
+  med     <- median(x)
+
+  subtitle <- sprintf(
+    "n = %s  |  missing = %s  |  exactly 0 = %s",
+    format(n, big.mark = ","),
+    format(n_total - n, big.mark = ","),
+    scales::percent(mean(x == 0), accuracy = 0.1)
+  )
+
+  df <- tibble(x = x)
+
+  pdf_plot <- ggplot(df, aes(x)) +
+    geom_histogram(aes(y = after_stat(density)), bins = params$bins,
+                   fill = color, alpha = 0.35, color = NA) +
+    geom_vline(xintercept = med, linetype = "dashed", color = "grey30") +
+    labs(x = x_title, y = "Density", title = "PDF")
+
+  # A kernel density needs at least two distinct values
+  if (length(unique(x)) > 1) {
+    pdf_plot <- pdf_plot + geom_density(color = color, linewidth = 0.8)
+  }
+
+  cdf_plot <- ggplot(df, aes(x)) +
+    stat_ecdf(geom = "step", color = color, linewidth = 0.8) +
+    geom_vline(xintercept = med, linetype = "dashed", color = "grey30") +
+    scale_y_continuous(labels = scales::percent) +
+    labs(x = x_title, y = "Share of water supplies at or below", title = "CDF")
+
+  if (!is.null(x_limits)) {
+    pdf_plot <- pdf_plot + coord_cartesian(xlim = x_limits)
+    cdf_plot <- cdf_plot + coord_cartesian(xlim = x_limits)
+  }
+
+  (pdf_plot | cdf_plot) +
+    plot_annotation(title = label, subtitle = subtitle, caption = caption)
+}
+
+# Write a heading per indicator and draw its plot. Used with results = "asis".
+plot_indicator_set <- function(rows, values, heading_level = "###",
+                               x_title_fn = function(row) row$raw_col,
+                               color_fn = function(row) row$color,
+                               caption_fn = function(row) row$vulnerability_direction,
+                               x_limits = NULL) {
+  for (i in seq_len(nrow(rows))) {
+    row <- rows[i, ]
+    cat("\n\n", heading_level, " ", row$indicator_label,
+        " (", row$status, ")\n\n", sep = "")
+    cat("`", row$raw_col, "`\n\n", sep = "")
+    print(plot_pdf_cdf(
+      x       = values[[row$col]],
+      label   = row$indicator_label,
+      x_title = x_title_fn(row),
+      color   = color_fn(row),
+      caption = caption_fn(row),
+      x_limits = x_limits
+    ))
+    cat("\n\n")
+  }
+}
+
+summary_table <- function(rows, values) {
+  rows |>
+    mutate(stats = map(col, \(column) {
+      x <- values[[column]]
+      tibble(
+        n      = sum(is.finite(x)),
+        na     = sum(!is.finite(x)),
+        zero   = mean(x[is.finite(x)] == 0),
+        min    = min(x, na.rm = TRUE),
+        p10    = quantile(x, 0.10, na.rm = TRUE, names = FALSE),
+        p25    = quantile(x, 0.25, na.rm = TRUE, names = FALSE),
+        median = median(x, na.rm = TRUE),
+        p75    = quantile(x, 0.75, na.rm = TRUE, names = FALSE),
+        p90    = quantile(x, 0.90, na.rm = TRUE, names = FALSE),
+        max    = max(x, na.rm = TRUE)
+      )
+    })) |>
+    unnest(stats) |>
+    transmute(component, factor, indicator = indicator_label, column = col,
+              status, n, na, `% zero` = round(100 * zero, 1),
+              across(min:max, \(v) signif(v, 3)))
+}
+```
+
+# Normalized indicators {.tabset}
+
+All on 0-1, higher = more vulnerable. Where an indicator has a weight, the value
+shown is after the weight is applied, so it can't reach 1 unless the weight is 1
+at the site with the most extreme raw value. The caption under each plot says
+whether the raw values were flipped and which weight was applied.
+
+An indicator that piles up near 0 contributes little to its factor for most
+water supplies, even if its raw distribution is spread out.
+
+The coastal indicators are missing for inland water supplies, and current flood
+risk is missing where FEMA has no flood map.
+
+```{r norm-setup}
+# Which weight calc_vulnerability_index() multiplies each indicator by
+weight_of <- c(
+  exp_runoff_change        = "exp_runoff_model_agree",
+  exp_runoff_timing_change = "exp_runoff_timing_change_model_agree",
+  exp_precip_change        = "exp_precip_model_agree",
+  exp_precip_timing_change = "exp_precip_timing_change_model_agree",
+  exp_drought_change       = "exp_drought_model_agree",
+  exp_nearby_use_change    = "exp_nearby_use_model_agree",
+  exp_fire_prob_change     = "exp_fire_model_agree"
+)
+
+norm_details <- scored_details |>
+  mutate(
+    col    = paste0("norm_", raw_col),
+    weight = unname(weight_of[raw_col]),
+    note   = paste0(
+      if_else(direction == "Inverted",
+              "Flipped: low raw values score high. ",
+              "Not flipped: high raw values score high. "),
+      if_else(is.na(weight), "No weight.",
+              paste0("Weighted by ", weight, "."))
+    )
+  ) |>
+  filter(col %in% names(scored))
+
+missing_norm <- setdiff(paste0("norm_", scored_details$raw_col), names(scored))
+if (length(missing_norm) > 0) {
+  warning("calc_vulnerability_index() did not return: ",
+          paste(missing_norm, collapse = ", "))
+}
+
+norm_details |>
+  summary_table(scored) |>
+  select(-c(component, factor)) |>
+  kable()
+```
+
+## Exposure
+
+```{r norm-exposure, results = "asis", fig.width = 10, fig.height = 3.6}
+norm_details |>
+  filter(component == "Exposure") |>
+  plot_indicator_set(
+    scored,
+    x_title_fn = \(row) row$col,
+    caption_fn = \(row) row$note,
+    x_limits   = c(0, 1)
+  )
+```
+
+## Sensitivity
+
+```{r norm-sensitivity, results = "asis", fig.width = 10, fig.height = 3.6}
+norm_details |>
+  filter(component == "Sensitivity") |>
+  plot_indicator_set(
+    scored,
+    x_title_fn = \(row) row$col,
+    caption_fn = \(row) row$note,
+    x_limits   = c(0, 1)
+  )
+```
+
+## All on one scale
+
+```{r norm-overview, fig.width = 11, fig.height = 12}
+norm_long <- norm_details |>
+  select(component, factor, indicator_label, col) |>
+  mutate(value = map(col, \(column) scored[[column]])) |>
+  unnest(value) |>
+  filter(is.finite(value)) |>
+  mutate(panel = paste0(indicator_label, "\n(", component, ")"),
+         panel = fct_inorder(panel))
+
+norm_pdf <- ggplot(norm_long, aes(value, fill = component)) +
+  geom_histogram(aes(y = after_stat(density)), bins = params$bins,
+                 alpha = 0.6, color = NA) +
+  facet_wrap(~ panel, ncol = 4, scales = "free_y") +
+  scale_fill_manual(values = c(Exposure = EXPOSURE_COLOR,
+                               Sensitivity = SENSITIVITY_COLOR)) +
+  scale_x_continuous(limits = c(0, 1), breaks = c(0, 0.5, 1),
+                     oob = scales::oob_keep) +
+  labs(x = "Normalized value (0-1, higher = more vulnerable)", y = "Density",
+       title = "PDFs of the normalized indicators", fill = NULL) +
+  theme(legend.position = "top", strip.text = element_text(size = 8))
+
+norm_pdf
+```
+
+```{r norm-cdf-overview, fig.width = 11, fig.height = 12}
+norm_cdf <- ggplot(norm_long, aes(value, color = component)) +
+  stat_ecdf(geom = "step", linewidth = 0.8) +
+  facet_wrap(~ panel, ncol = 4) +
+  scale_color_manual(values = c(Exposure = EXPOSURE_COLOR,
+                                Sensitivity = SENSITIVITY_COLOR)) +
+  scale_x_continuous(limits = c(0, 1), breaks = c(0, 0.5, 1)) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "Normalized value (0-1, higher = more vulnerable)",
+       y = "Share of water supplies at or below",
+       title = "CDFs of the normalized indicators", color = NULL) +
+  theme(legend.position = "top", strip.text = element_text(size = 8))
+
+norm_cdf
+```
+
+# Model-agreement weights
+
+The runoff, precipitation, drought, demand and fire weights are stored as
+percentages and the two timing weights as fractions.
+`calc_vulnerability_index()` puts them all on 0-1 before applying them, so they
+are shown on 0-1 here. A weight of 1 leaves the indicator as it is; lower values
+shrink it toward 0.
+
+```{r weights-scale}
+weights_01 <- set_names(weight_details$raw_col) |>
+  map(\(column) get_weight(indicators, column)) |>
+  as_tibble()
+
+weight_details |>
+  mutate(col = raw_col) |>
+  summary_table(weights_01) |>
+  kable()
+```
+
+```{r weights-plots, results = "asis", fig.width = 10, fig.height = 3.6}
+weight_details |>
+  mutate(col = raw_col) |>
+  plot_indicator_set(
+    weights_01,
+    x_title_fn = \(row) paste(row$raw_col, "(0-1)"),
+    color_fn   = \(row) WEIGHT_COLOR,
+    caption_fn = \(row) NULL,
+    x_limits   = c(0, 1)
+  )
+```
+
+# Average vulnerability score
+
+This is the score of a made-up "median water supply", whose every raw indicator
+and every model-agreement weight is set to its median across the real water
+supplies. That site is added as one extra row and scored with
+`calc_vulnerability_index()` alongside the real ones. A median always lies
+inside an indicator's range, so the extra row shouldn't change any real site's
+normalization. The chunk below checks this and stops if any real score moves.
+
+There are two versions, because the medians of the coastal and flood indicators
+are taken only over the water supplies that have them:
+
+- **All medians**: every indicator takes the median of its observed values,
+  including the coastal and flood indicators. This is the literal reading, but it
+  gives the median site coastal and flood exposure that most real water supplies
+  don't have.
+- **Typical supply**: indicators that are missing for more than half of the
+  water supplies stay missing, as they would for the median site. In practice
+  this means the coastal indicators and current flood risk.
+
+Both use the most common source type, which picks the runoff branch of the Water
+Supply factor (every type except rainwater and ocean does).
+
+This score is not the same as the median of the real vulnerability scores. The
+index is a Euclidean distance over factors that are themselves distances over
+normalized, weighted indicators. None of those steps preserves the median, so
+both numbers are shown below.
+
+```{r median-site}
+value_cols <- details$raw_col
+
+modal_source_type <- indicators |>
+  count(source_type, sort = TRUE) |>
+  filter(!is.na(source_type)) |>
+  slice(1) |>
+  pull(source_type)
+
+na_share <- map_dbl(value_cols, \(column) mean(is.na(indicators[[column]]))) |>
+  set_names(value_cols)
+
+make_median_site <- function(id, leave_sparse_missing) {
+  vals <- map(value_cols, \(column) {
+    if (leave_sparse_missing && na_share[[column]] > 0.5) return(NA_real_)
+    median(indicators[[column]], na.rm = TRUE)
+  }) |>
+    set_names(value_cols)
+  as_tibble(c(list(wsd_source_id = id, source_type = modal_source_type), vals))
+}
+
+median_sites <- list(
+  "All medians"    = make_median_site("MEDIAN_ALL", leave_sparse_missing = FALSE),
+  "Typical supply" = make_median_site("MEDIAN_TYPICAL", leave_sparse_missing = TRUE)
+)
+
+# Score each median site on its own, appended to the real water supplies
+score_median_site <- function(site) {
+  out  <- calc_vulnerability_index(bind_rows(indicators, site))
+  real <- out[out$wsd_source_id != site$wsd_source_id, ]
+  for (score in c("EXPOSURE", "SENSITIVITY", "VULNERABILITY")) {
+    if (!isTRUE(all.equal(real[[score]], scored[[score]]))) {
+      stop("Adding ", site$wsd_source_id, " changed the real sites' ", score,
+           " scores, so its score is not comparable to them.")
+    }
+  }
+  out[out$wsd_source_id == site$wsd_source_id, ]
+}
+
+median_scored <- map(median_sites, score_median_site) |>
+  list_rbind(names_to = "version")
+
+cat("Source type used:", modal_source_type, "\n")
+cat("Left missing in 'Typical supply':",
+    paste(names(na_share)[na_share > 0.5], collapse = ", "), "\n")
+```
+
+## Scores
+
+`Percentile` is the share of real water supplies scoring at or below the median
+site. The last row is the median of the real scores, for comparison.
+
+```{r median-site-scores}
+score_cols <- c("EXPOSURE", "SENSITIVITY", "VULNERABILITY")
+
+percentile_of <- function(value, score) 100 * mean(scored[[score]] <= value, na.rm = TRUE)
+
+median_table <- median_scored |>
+  select(version, all_of(score_cols)) |>
+  bind_rows(
+    scored |>
+      summarise(across(all_of(score_cols), \(v) median(v, na.rm = TRUE))) |>
+      mutate(version = "Median of real scores")
+  ) |>
+  mutate(across(all_of(score_cols),
+                \(v) map_dbl(v, \(x) percentile_of(x, cur_column())),
+                .names = "{.col} percentile")) |>
+  select(version, EXPOSURE, `EXPOSURE percentile`,
+         SENSITIVITY, `SENSITIVITY percentile`,
+         VULNERABILITY, `VULNERABILITY percentile`)
+
+median_table |>
+  mutate(across(all_of(score_cols), \(v) round(v, 3)),
+         across(ends_with("percentile"), \(v) round(v, 1))) |>
+  kable()
+```
+
+```{r median-site-cdf, fig.width = 11, fig.height = 4}
+real_long <- scored |>
+  select(all_of(score_cols)) |>
+  pivot_longer(everything(), names_to = "score", values_to = "value") |>
+  mutate(score = factor(score, levels = score_cols))
+
+marker_long <- median_table |>
+  select(version, all_of(score_cols)) |>
+  pivot_longer(-version, names_to = "score", values_to = "value") |>
+  mutate(score = factor(score, levels = score_cols),
+         version = fct_inorder(version))
+
+ggplot(real_long, aes(value)) +
+  stat_ecdf(geom = "step", linewidth = 0.8, color = "grey30") +
+  geom_vline(data = marker_long,
+             aes(xintercept = value, color = version, linetype = version),
+             linewidth = 0.8) +
+  facet_wrap(~ score, scales = "free_x") +
+  scale_color_manual(values = c("All medians"           = EXPOSURE_COLOR,
+                                "Typical supply"        = SENSITIVITY_COLOR,
+                                "Median of real scores" = WEIGHT_COLOR)) +
+  scale_linetype_manual(values = c("All medians"           = "solid",
+                                   "Typical supply"        = "solid",
+                                   "Median of real scores" = "dashed")) +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "Score", y = "Share of water supplies at or below",
+       color = NULL, linetype = NULL,
+       title = "Median water supply against the real score distributions") +
+  theme(legend.position = "top")
+```
+
+## Factor scores of the median site
+
+The factors that feed each component, for both versions. Missing factors are
+blank and add nothing to the score.
+
+```{r median-site-factors}
+factor_cols <- c(
+  "factor_exp_water_supply", "factor_exp_drought", "factor_exp_slr",
+  "factor_exp_wildfire", "factor_exp_demand", "factor_exp_temp",
+  "factor_sen_demand", "factor_sen_infrastructure", "factor_sen_wildfire",
+  "factor_sen_flood", "factor_sen_slr", "factor_sen_water_supply",
+  "factor_sen_drought", "factor_sen_temp"
+)
+
+median_scored |>
+  select(version, any_of(factor_cols)) |>
+  pivot_longer(-version, names_to = "factor", values_to = "score") |>
+  mutate(score = round(score, 3)) |>
+  pivot_wider(names_from = version, values_from = score) |>
+  kable()
+```
+
+# Raw values
+
+The scored indicators in their own units, as they arrive in
+`final_indicators.csv`, for reference. Several repeat values because nearby
+water supplies share a climate grid cell.
+
+```{r summary-raw}
+scored_details |>
+  mutate(col = raw_col) |>
+  summary_table(indicators) |>
+  select(-c(component, factor)) |>
+  kable()
+```
