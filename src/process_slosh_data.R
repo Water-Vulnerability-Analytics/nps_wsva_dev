@@ -28,8 +28,8 @@
 #'   `all/coast_comp_data/NHC National Storm Surge Risk Maps/US_SLOSH_MOM_Inundation_v4_20260617`
 #'   in the shared data folder, see [npswavacore::wava_data_path()].
 #' @param categories Integer vector. The hurricane categories (1 to 5) to
-#'   convert. Default: `c(3, 5)`, the Cat 3 map for the exposure test and the
-#'   Cat 5 map for telling dry supplies from supplies outside the model.
+#'   convert. Default: `3`, the map [calc_storm_surge_exposure()] uses for
+#'   its exposure test.
 #' @param output_dir String. The folder for the converted maps, created if
 #'   needed. Each keeps its source file name. Default:
 #'   `rapid/inputs/storm_surge/slosh` in the shared data folder.
@@ -58,7 +58,7 @@
 process_slosh_data <- function(slosh_dir = npswavacore::wava_data_path("all", "coast_comp_data",
                                                                        "NHC National Storm Surge Risk Maps",
                                                                        "US_SLOSH_MOM_Inundation_v4_20260617"),
-                               categories = c(3, 5),
+                               categories = 3,
                                output_dir = npswavacore::wava_data_path("rapid", "inputs",
                                                                         "storm_surge", "slosh"),
                                gdal_bin = Sys.getenv("WAVA_GDAL_BIN", dirname(Sys.which("gdal_translate"))),

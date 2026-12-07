@@ -186,9 +186,19 @@ drought_exp <- calc_drought_exposure(water_supplies,
 
 ## Storm Surge
 
+Supplies a storm surge can reach (wet in the Category 3 SLOSH map; Southern
+California: a wet Category 2 cell within 100 m; elsewhere on the Pacific: at or
+below 5 m and within 5 km of the shoreline) get the projected change in the
+10-year surge, the second-highest of 4 models, in metres, with decreases set to 0.
+The rest get `NA`. The national map must first be converted by
+`process_slosh_data()` in `rapid_data_processing.Rmd`.
+
 ```{r}
 storm_surge_exp <- calc_storm_surge_exposure(water_supplies = water_supplies,
                                              storm_surge_stations = here("data", "rapid", "inputs", "storm_surge","storm_surge_RP10_muis_2023.gpkg"),
+                                             slosh_cat3 = here("data", "rapid", "inputs", "storm_surge", "slosh", "us_Category3_MOM_Inundation_HIGH.tif"),
+                                             slosh_socal_cat2 = here("data", "all", "coast_comp_data", "NHC National Storm Surge Risk Maps",
+                                                                     "Southern_California_SLOSH_MOM_Inundation_v3", "scp_Category2_MOM_Inundation_HIGH.tif"),
                                              coast_geometry = here("data", "rapid", "inputs", "coast_comp", "coastal_site_geometry.csv"),
                                              save = TRUE,
                                              output_dir = here("data", "rapid", "outputs"),
