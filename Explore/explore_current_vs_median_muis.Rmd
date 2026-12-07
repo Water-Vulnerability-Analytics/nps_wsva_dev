@@ -12,6 +12,16 @@ editor_options:
     wrap: 80
 ---
 
+> **Adopted (December 2026):** exposure from the SLOSH maps (Category 3 at the
+> point; Southern California, Category 2 within 100 m; elsewhere on the Pacific,
+> at or below 5 m and within 5 km of the shoreline), with no distance limit;
+> exposed supplies get the 75th percentile of the 4 models (the second highest),
+> in metres, with no distance or elevation weight and decreases set to 0; the
+> rest get `NA`. This notebook is the record of the comparison; where it says
+> median, percent change or the weight, that is what was compared, not the
+> final method. See `explore_updated_storm_surge.Rmd` and
+> `src/calc_storm_surge_exposure.R`.
+
 This notebook compares two ways of getting one storm surge change per station
 from the Muis et al. (2023) projections: 10-year return period (RP10) surge,
 SSP5-8.5, change from 1985-2014 to 2021-2050 within each model.

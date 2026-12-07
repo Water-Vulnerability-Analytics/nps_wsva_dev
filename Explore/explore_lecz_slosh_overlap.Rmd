@@ -1,0 +1,1078 @@
+---
+title: "Storm Surge: LECZ vs. the Category 3 SLOSH Extent"
+author: "NPS Water Vulnerability"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    code_folding: hide
+editor_options:
+  markdown:
+    wrap: 80
+---
+
+> **Adopted (December 2026):** exposure from the SLOSH maps (Category 3 at the
+> point; Southern California, Category 2 within 100 m; elsewhere on the Pacific,
+> at or below 5 m and within 5 km of the shoreline), with no distance limit;
+> exposed supplies get the 75th percentile of the 4 models (the second highest),
+> in metres, with no distance or elevation weight and decreases set to 0; the
+> rest get `NA`. This notebook is the record of the comparison; where it says
+> median, percent change or the weight, that is what was compared, not the
+> final method. See `explore_updated_storm_surge.Rmd` and
+> `src/calc_storm_surge_exposure.R`.
+
+`explore_surge_spatial_weight.Rmd` recommends deciding storm surge exposure with
+the Category 3 SLOSH extent instead of the current distance and elevation
+weight, whose elevation term is the Low Elevation Coastal Zone (LECZ, 0 to 10 m;
+McGranahan et al. 2007). That notebook compared the map with each supply's 3DEP
+point elevation. This one compares the map with the LECZ itself, as a zone, and
+re-tests the weighting structures with it. The decisions under test:
+
+1. **Map, not LECZ.** Exposure comes from the Cat 3 extent, not from elevation
+   and distance.
+2. **No weight after the gate.** Exposed supplies get the full change; there's no
+   distance or elevation multiplier.
+3. **The fallback where there's no map**: at or below 5 m and within 5 km of the
+   shoreline.
+
+**Two versions of the LECZ.**
+
+| Name here | What it is | Used now? |
+|---|---|---|
+| LECZ zone | CIESIN/SEDAC LECZ v3 (MERIT-DEM), 0.0025° cells (about 250 m). Classes 0-5 m and 5-10 m. A low cell only counts if it connects to the coastline, so low ground cut off inland is left out | No |
+| Point elevation | The supply's 3DEP point elevation (`coast_elev_m`), cut at 10 m, as in the current weight | Yes |
+
+**Hazard maps.** NHC National Storm Surge Risk Maps, SLOSH maximum-of-maximums
+at high tide, about 10 m cells: US Atlantic and Gulf v4 (Cat 1 to 5), Southern
+California v3 (Cat 1 and 2). A cell is wet at codes 1 to 21. To compare them with
+the LECZ zone, each map is collapsed onto the LECZ grid as the share of each
+LECZ cell that is wet (Setup).
+
+The storm surge change is fixed as in the other notebook: the median of the 4
+Muis et al. (2023) models in metres at the nearest station within 50 km, with
+decreases set to 0 (as `calc_storm_surge_exposure()` now does).
+
+Nothing in the shared data folder is written. The collapsed rasters and park
+cutouts are cached locally (see Setup).
+
+# Setup
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+```{css, echo=FALSE}
+.main-container { max-width: 1800px !important; }
+```
+
+```{r}
+library(here)
+library(sf)
+library(terra)
+library(tidyverse)
+library(knitr)
+library(leaflet)
+
+sf_use_s2(FALSE)
+terraOptions(progress = 0)
+```
+
+The national SLOSH rasters are LERC-compressed, which the GDAL in the CRAN
+builds of `terra` and `sf` can't read, so this uses an external GDAL (the
+conda-forge build, as in `explore_surge_spatial_weight.Rmd`; set
+`WAVA_GDAL_BIN` if it isn't at the default). Once the cache is built that GDAL
+isn't needed again.
+
+```{r}
+gdal_bin <- Sys.getenv("WAVA_GDAL_BIN", path.expand("~/anaconda3/envs/wava-gdal/bin"))
+cache_dir <- file.path(tools::R_user_dir("nps_wsva_dev", "cache"), "slosh")
+lecz_cache <- file.path(cache_dir, "lecz")
+dir.create(lecz_cache, recursive = TRUE, showWarnings = FALSE)
+
+slosh_dir <- here("data", "all", "coast_comp_data", "NHC National Storm Surge Risk Maps")
+national_tifs <- file.path(slosh_dir, "US_SLOSH_MOM_Inundation_v4_20260617",
+                           sprintf("us_Category%d_MOM_Inundation_HIGH.tif", 1:5))
+socal_tifs <- file.path(slosh_dir, "Southern_California_SLOSH_MOM_Inundation_v3",
+                        sprintf("scp_Category%d_MOM_Inundation_HIGH.tif", 1:2))
+lecz_file <- here("data", "all", "coast_comp_data",
+                  "lecz-urban-rural-population-land-area-estimates-v3-merit-leczs-geotiff",
+                  "lecz_v3_spatial_data", "data", "merit_leczs.tif")
+
+national_box <- c(xmin = -98.060, xmax = -66.885, ymin = 24.492, ymax = 46.396)
+socal_box <- c(xmin = -120.756, xmax = -116.084, ymin = 32.528, ymax = 35.193)
+
+fallback_elev_m <- 5
+fallback_dist_km <- 5
+
+run_gdal <- function(tool, args) {
+  if (!file.exists(file.path(gdal_bin, tool))) {
+    stop("No ", tool, " at ", gdal_bin, ". Set WAVA_GDAL_BIN to a GDAL build that reads LERC.")
+  }
+  proj <- file.path(dirname(gdal_bin), "share", "proj")
+  status <- system2(file.path(gdal_bin, tool), args,
+                    env = c(paste0("PROJ_DATA=", proj), paste0("PROJ_LIB=", proj)))
+  if (status != 0) stop(tool, " failed with status ", status)
+}
+```
+
+**Collapsing a SLOSH map onto the LECZ grid.** A virtual raster turns each
+10 m cell into 1 (wet, codes 1 to 21) or 0 (anything else, including 255, dry
+or not modelled), then `gdalwarp -r average` takes the mean over each LECZ cell,
+snapped to the LECZ grid. Two settings matter: `-ovr NONE`, because otherwise
+GDAL reads the file's built-in overviews (sampled, not averaged) and the shares
+come out wrong by about 0.13 per cell; and `-srcnodata None`, so the 255 cells
+count as 0 instead of being skipped. Checked against the raw 10 m cells on a
+0.1° window: every cell within 0.015. Each national map takes about 20 to 40
+minutes the first time.
+
+```{r}
+wet_fraction <- function(src, out, grid_ext) {
+  if (file.exists(out)) return(invisible(out))
+  vrt <- tempfile(fileext = ".vrt")
+  run_gdal("gdal_translate", c("-q", "-of", "VRT", shQuote(src), shQuote(vrt)))
+  x <- paste(readLines(vrt), collapse = "\n")
+  x <- sub('<VRTRasterBand dataType="Byte" band="1"[^>]*>',
+           paste0('<VRTRasterBand dataType="Float32" band="1" subClass="VRTDerivedRasterBand">',
+                  '<PixelFunctionType>expression</PixelFunctionType>',
+                  '<PixelFunctionArguments expression="(B1 &gt;= 1) * (B1 &lt;= 21)" ',
+                  'dialect="muparser" propagateNoData="false"/>'), x)
+  x <- gsub("<NoDataValue>[^<]*</NoDataValue>", "", x)
+  x <- gsub("(?s)<CategoryNames>.*?</CategoryNames>", "", x, perl = TRUE)
+  x <- gsub("(?s)<GDALRasterAttributeTable.*?</GDALRasterAttributeTable>", "", x, perl = TRUE)
+  x <- gsub("<ColorInterp>[^<]*</ColorInterp>", "", x)
+  writeLines(x, vrt)
+  tmp <- paste0(out, ".part.tif")
+  run_gdal("gdalwarp", c("-q", "-overwrite", "-ovr", "NONE", "-srcnodata", "None",
+                         "-wm", "2048", "-multi", "-wo", "NUM_THREADS=4",
+                         "-te", grid_ext[1], grid_ext[3], grid_ext[2], grid_ext[4],
+                         "-tr", 0.0025, 0.0025, "-r", "average", "-ot", "Float32",
+                         "-co", "COMPRESS=DEFLATE", "-co", "PREDICTOR=3", "-co", "TILED=YES",
+                         shQuote(vrt), shQuote(tmp)))
+  file.rename(tmp, out)
+  invisible(out)
+}
+
+lecz_global <- rast(lecz_file)
+national_ext <- as.vector(align(ext(national_box[c("xmin", "xmax", "ymin", "ymax")]),
+                                lecz_global, snap = "out"))
+socal_ext <- as.vector(align(ext(socal_box[c("xmin", "xmax", "ymin", "ymax")]),
+                             lecz_global, snap = "out"))
+
+wet_files <- c(
+  us_cat3 = file.path(lecz_cache, "wet_frac_us_cat3.tif"),
+  us_cat4 = file.path(lecz_cache, "wet_frac_us_cat4.tif"),
+  socal_cat2 = file.path(lecz_cache, "wet_frac_socal_cat2.tif")
+)
+wet_fraction(national_tifs[3], wet_files["us_cat3"], national_ext)
+wet_fraction(national_tifs[4], wet_files["us_cat4"], national_ext)
+wet_fraction(socal_tifs[2], wet_files["socal_cat2"], socal_ext)
+
+wet3 <- rast(wet_files["us_cat3"])
+wet4 <- rast(wet_files["us_cat4"])
+wet_socal2 <- rast(wet_files["socal_cat2"])
+# The SLOSH maps are NAD83 and the LECZ WGS84; the two differ by under 2 m, far
+# below the 250 m cell, so the wet shares are put on the LECZ's CRS
+crs(wet3) <- crs(wet4) <- crs(wet_socal2) <- crs(lecz_global)
+
+# LECZ zone on the same grids: 1 = 0-5 m, 2 = 5-10 m, 3 = land above 10 m or
+# not connected to the coast, 0 = water (outside MERIT's land mask)
+lecz_zone <- function(grid) {
+  z <- crop(lecz_global, grid)
+  stopifnot(compareGeom(z, grid))
+  z <- classify(z, cbind(c(5, 10, 31), c(1, 2, 3)), others = NA)
+  subst(z, NA, 0)
+}
+zone_us <- lecz_zone(wet3)
+zone_socal <- lecz_zone(wet_socal2)
+
+# The map boxes take in the Bahamas, northern Cuba and a strip of Mexico. Keep
+# the contiguous US only: state boundaries with a 2 km buffer, so coastal cells
+# aren't clipped by the generalised shoreline.
+us_land <- tigris::states(cb = TRUE, progress_bar = FALSE) |>
+  filter(!STUSPS %in% c("AK", "HI", "PR", "VI", "GU", "MP", "AS")) |>
+  st_transform(5070) |>
+  st_buffer(2000) |>
+  st_union() |>
+  st_transform(4326) |>
+  vect()
+zone_us <- mask(zone_us, rasterize(us_land, zone_us, touches = TRUE))
+zone_socal <- mask(zone_socal, rasterize(us_land, zone_socal, touches = TRUE))
+
+zone_labels <- c(`0` = "Water (no LECZ class)", `1` = "LECZ 0-5 m",
+                 `2` = "LECZ 5-10 m", `3` = "Land above the LECZ")
+```
+
+# 1. The zones: how much the LECZ and Cat 3 overlap
+
+Areas on the LECZ grid, in km². A cell's wet area is its wet share times its
+area, so partly flooded cells count in part. "Land above the LECZ" includes low
+ground not connected to the coast.
+
+**What the two shares mean.** *Cat 3 inside the LECZ* is the share of the Cat 3
+flooded land that the LECZ also covers: if it is high, the LECZ contains the
+surge zone. *LECZ flooded at Cat 3* is the share of LECZ land that Cat 3 floods:
+if it is low, the LECZ covers a lot of ground the surge doesn't reach. Cat 4
+shows the most the surge can reach everywhere on the map: the Cat 5 raster only
+covers the coast south of 36.76° N and west of 75.39° W (roughly from the
+Virginia-North Carolina line south), so north of that it has no data, not "dry".
+
+```{r}
+coast_region <- function(lon, lat) {
+  case_when(
+    lon < -115 ~ "Pacific",
+    lat < 31 & (lon < -82 | (lon < -80.9 & lat < 27)) ~ "Gulf",
+    TRUE ~ "Atlantic"
+  )
+}
+
+# Region raster for the national grid: 1 = Atlantic, 2 = Gulf
+x_us <- init(zone_us, "x")
+y_us <- init(zone_us, "y")
+region_us <- ifel(y_us < 31 & (x_us < -82 | (x_us < -80.9 & y_us < 27)), 2, 1)
+area_us <- cellSize(zone_us, unit = "km", mask = FALSE)
+
+zone_sums <- function(zone, region, area, wet_a, wet_b = NULL) {
+  layers <- c(area, area * wet_a)
+  names(layers) <- c("area", "wet_a")
+  if (!is.null(wet_b)) {
+    layers <- c(layers, area * wet_b)
+    names(layers)[3] <- "wet_b"
+  }
+  zonal(layers, region * 10 + zone, fun = "sum", na.rm = TRUE) |>
+    as_tibble() |>
+    rename(code = 1) |>
+    mutate(region = code %/% 10, zone = code %% 10)
+}
+
+us_sums <- zone_sums(zone_us, region_us, area_us, wet3, wet4) |>
+  mutate(region = c("Atlantic", "Gulf")[region])
+
+socal_area <- cellSize(zone_socal, unit = "km", mask = FALSE)
+socal_sums <- zone_sums(zone_socal, zone_socal * 0 + 3, socal_area, wet_socal2) |>
+  mutate(region = "Southern California (Cat 2)")
+
+area_table <- function(sums, wet_col, label) {
+  sums |>
+    group_by(region) |>
+    summarize(
+      `LECZ 0-5 m (km²)` = sum(area[zone == 1]),
+      `LECZ 5-10 m (km²)` = sum(area[zone == 2]),
+      `Flooded land (km²)` = sum({{ wet_col }}[zone %in% 1:3]),
+      `Flooded water cells (km²)` = sum({{ wet_col }}[zone == 0]),
+      `Flooded, in LECZ 0-5` = sum({{ wet_col }}[zone == 1]),
+      `Flooded, in LECZ 5-10` = sum({{ wet_col }}[zone == 2]),
+      `Flooded, above the LECZ` = sum({{ wet_col }}[zone == 3]),
+      .groups = "drop"
+    ) |>
+    mutate(
+      `Flooded land inside the LECZ` = (`Flooded, in LECZ 0-5` + `Flooded, in LECZ 5-10`) /
+        `Flooded land (km²)`,
+      `LECZ 0-5 flooded` = `Flooded, in LECZ 0-5` / `LECZ 0-5 m (km²)`,
+      `LECZ 5-10 flooded` = `Flooded, in LECZ 5-10` / `LECZ 5-10 m (km²)`,
+      `LECZ flooded` = (`Flooded, in LECZ 0-5` + `Flooded, in LECZ 5-10`) /
+        (`LECZ 0-5 m (km²)` + `LECZ 5-10 m (km²)`),
+      # Intersection over union, on land
+      `Overlap (IoU)` = (`Flooded, in LECZ 0-5` + `Flooded, in LECZ 5-10`) /
+        (`LECZ 0-5 m (km²)` + `LECZ 5-10 m (km²)` + `Flooded, above the LECZ`)
+    ) |>
+    mutate(map = label, .before = 1)
+}
+
+overlap_areas <- bind_rows(
+  area_table(us_sums, wet_a, "Cat 3"),
+  area_table(us_sums, wet_b, "Cat 4"),
+  area_table(socal_sums, wet_a, "Cat 2")
+)
+
+overlap_areas |>
+  select(map, region, `LECZ 0-5 m (km²)`, `LECZ 5-10 m (km²)`, `Flooded land (km²)`,
+         `Flooded, in LECZ 0-5`, `Flooded, in LECZ 5-10`, `Flooded, above the LECZ`,
+         `Flooded water cells (km²)`) |>
+  kable(digits = 0, format.args = list(big.mark = ","),
+        caption = "Land area by LECZ class and SLOSH flooding (km²)")
+
+overlap_areas |>
+  select(map, region, `Flooded land inside the LECZ`, `LECZ flooded`,
+         `LECZ 0-5 flooded`, `LECZ 5-10 flooded`, `Overlap (IoU)`) |>
+  kable(digits = 2, caption = "Shares")
+```
+
+## By park
+
+The same shares inside each park that has a coastal supply on a hazard map. Park
+boundaries are the saved NPS layer in `rapid/inputs`. The shares are on land
+(MERIT's land mask), so open water inside a park boundary doesn't count.
+
+```{r}
+supplies_raw <- read_csv(here("data", "rapid", "inputs", "coast_comp",
+                              "coastal_site_geometry.csv"), show_col_types = FALSE) |>
+  filter(!is.na(coast_dist_m))
+
+parks <- st_read(here("data", "rapid", "inputs", "park_boundaries_2025-08-14.gpkg"),
+                 quiet = TRUE) |>
+  filter(UNIT_CODE %in% supplies_raw$park_unit) |>
+  st_make_valid() |>
+  group_by(UNIT_CODE, UNIT_NAME) |>
+  summarize(.groups = "drop") |>
+  st_transform(4326)
+
+park_layers_us <- c(zone_us, area_us, area_us * wet3)
+park_layers_socal <- c(zone_socal, socal_area, socal_area * wet_socal2)
+names(park_layers_us) <- names(park_layers_socal) <- c("zone", "area", "wet")
+
+park_stats <- function(park, layers) {
+  v <- vect(park)
+  e <- terra::intersect(ext(v), ext(layers))
+  if (is.null(e)) return(NULL)
+  # Crop first: extracting from the whole national grid is very slow.
+  # weights = TRUE: the share of each cell inside the park. (exact = TRUE
+  # returns nothing for these file-backed rasters in terra 1.9.27.)
+  layers <- crop(layers, e, snap = "out")
+  vals <- terra::extract(layers, v, weights = TRUE, ID = FALSE) |>
+    as_tibble() |>
+    filter(!is.na(zone)) |>
+    mutate(area = area * weight, wet = wet * weight)
+  if (nrow(vals) == 0 || sum(vals$area[vals$zone %in% 1:3]) == 0) return(NULL)
+  vals |>
+    summarize(
+      `Land (km²)` = sum(area[zone %in% 1:3]),
+      `LECZ (km²)` = sum(area[zone %in% 1:2]),
+      `Flooded land (km²)` = sum(wet[zone %in% 1:3]),
+      `Flooded land inside the LECZ` = sum(wet[zone %in% 1:2]) / sum(wet[zone %in% 1:3]),
+      `LECZ flooded` = sum(wet[zone %in% 1:2]) / sum(area[zone %in% 1:2]),
+      `Overlap (IoU)` = sum(wet[zone %in% 1:2]) /
+        (sum(area[zone %in% 1:2]) + sum(wet[zone == 3]))
+    )
+}
+
+park_overlap <- bind_rows(
+  map(seq_len(nrow(parks)), \(i) {
+    s <- park_stats(parks[i, ], park_layers_us)
+    if (!is.null(s)) mutate(s, park_unit = parks$UNIT_CODE[i], map = "Cat 3")
+  }),
+  map(seq_len(nrow(parks)), \(i) {
+    s <- park_stats(parks[i, ], park_layers_socal)
+    if (!is.null(s)) mutate(s, park_unit = parks$UNIT_CODE[i], map = "Cat 2 (Southern California)")
+  })
+) |>
+  relocate(park_unit, map)
+
+park_overlap |>
+  arrange(map, desc(`LECZ (km²)`)) |>
+  kable(digits = 2, caption = "Coastal parks: LECZ and SLOSH flooding, on land")
+```
+
+# 2. Maps of the zones
+
+Grey: land above the LECZ, not flooded. Yellow: LECZ only (low and connected to
+the coast, but Cat 3 doesn't flood it). Red: Cat 3 floods it but it's above the
+LECZ. Purple: both. A cell counts as flooded when at least half of it is wet.
+Black dots: coastal water supplies.
+
+```{r}
+overlap_class <- function(zone, wet) {
+  lecz <- zone %in% 1:2
+  flooded <- wet >= 0.5
+  out <- ifel(lecz & flooded, 3, ifel(lecz, 1, ifel(flooded, 2, ifel(zone == 3, 0, NA))))
+  levels(out) <- data.frame(value = 0:3,
+                            class = c("Neither", "LECZ only", "Cat 3 only", "Both"))
+  out
+}
+overlap_cols <- c("grey85", "#e6ab02", "#d95f02", "#7570b3")
+
+ov_us <- overlap_class(zone_us, wet3)
+
+# get_wsd() places a supply with no coordinates at a point inside its park
+# (coords_flag "Centroid"), and that point depends on the s2 setting: with s2
+# off, 27 supplies move (5 of them coastal, up to 92 km) and 3 drop out.
+# coastal_site_geometry.csv was built with s2 on, so load with s2 on here too.
+sf_use_s2(TRUE)
+supplies_pts <- npswavacore::get_wsd(rapid = TRUE) |>
+  select(wsd_source_id, park_unit, park_name, location_confidence, coords_flag) |>
+  inner_join(supplies_raw, by = c("wsd_source_id", "park_unit", "park_name")) |>
+  mutate(park_point = coords_flag == "Centroid") |>
+  st_transform(4326)
+sf_use_s2(FALSE)
+stopifnot(nrow(supplies_pts) == nrow(supplies_raw))
+
+plot_overlap <- function(ov, e, title) {
+  plot(ov, ext = e, col = overlap_cols, main = title, maxcell = 4e6,
+       plg = list(x = "bottomright", cex = 0.8), mar = c(2, 2, 2, 2))
+  plot(vect(supplies_pts), add = TRUE, pch = 16, cex = 0.4)
+}
+```
+
+```{r, fig.width = 14, fig.height = 10}
+plot_overlap(ov_us, ext(national_ext), "Atlantic and Gulf: LECZ vs. Cat 3")
+```
+
+```{r, fig.width = 14, fig.height = 20}
+regions <- list(
+  "New England" = ext(-71.5, -67.5, 41.2, 44.6),
+  "New York to Delaware Bay" = ext(-75.8, -72.5, 38.6, 41.2),
+  "Chesapeake and the Outer Banks" = ext(-77.5, -75.2, 34.6, 39.2),
+  "Georgia and the Carolinas" = ext(-81.8, -78.0, 30.4, 34.0),
+  "South Florida" = ext(-82.4, -79.9, 24.5, 26.8),
+  "Northern Gulf" = ext(-91.5, -86.5, 28.8, 31.0)
+)
+par(mfrow = c(3, 2))
+iwalk(regions, \(e, name) plot_overlap(ov_us, e, name))
+par(mfrow = c(1, 1))
+```
+
+Southern California, Cat 2 (the largest storm its map has):
+
+```{r, fig.width = 12, fig.height = 6}
+ov_socal <- overlap_class(zone_socal, wet_socal2)
+levels(ov_socal) <- data.frame(value = 0:3,
+                               class = c("Neither", "LECZ only", "Cat 2 only", "Both"))
+plot_overlap(ov_socal, ext(socal_ext), "Southern California: LECZ vs. Cat 2")
+```
+
+# 3. Supplies: three tests at the point
+
+For each coastal supply: its LECZ zone class, its 3DEP point elevation, and
+whether the Cat 3 map floods the cell under it. The zone is 250 m, so a supply
+on the shore can fall in a cell MERIT calls water; those take the lowest class
+among the 8 surrounding cells.
+
+The SLOSH value under each supply is read here directly (national map with the
+external GDAL's `gdallocationinfo`; Southern California with `terra`, plus any
+wet cell within 100 m), at the same supply locations as
+`coastal_site_geometry.csv`.
+
+```{r}
+# Raw LECZ codes (5, 10, 31) to classes 1 to 3; water is NA
+lecz_class_of <- function(v) unname(c(`5` = 1, `10` = 2, `31` = 3)[as.character(v)])
+
+pts_v <- vect(supplies_pts)
+cell <- cellFromXY(lecz_global, crds(pts_v))
+at_cell <- lecz_class_of(lecz_global[cell][[1]])
+neighbours <- adjacent(lecz_global, cell, directions = 8)
+at_neighbours <- matrix(lecz_class_of(lecz_global[as.vector(neighbours)][[1]]),
+                        nrow = length(cell))
+lowest_neighbour <- suppressWarnings(apply(at_neighbours, 1, min, na.rm = TRUE))
+lowest_neighbour[is.infinite(lowest_neighbour)] <- NA
+
+coords <- st_coordinates(supplies_pts)
+supplies <- supplies_pts |>
+  mutate(
+    lon = coords[, 1], lat = coords[, 2],
+    region = coast_region(lon, lat),
+    map_set = case_when(
+      between(lon, national_box["xmin"], national_box["xmax"]) &
+        between(lat, national_box["ymin"], national_box["ymax"]) ~ "National",
+      between(lon, socal_box["xmin"], socal_box["xmax"]) &
+        between(lat, socal_box["ymin"], socal_box["ymax"]) ~ "Southern California",
+      TRUE ~ "None"
+    ),
+    lecz_water_cell = is.na(at_cell),
+    lecz_class = coalesce(at_cell, lowest_neighbour),
+    lecz = factor(zone_labels[as.character(coalesce(lecz_class, 0))], zone_labels)
+  )
+
+# SLOSH code under each point, cached per category
+point_codes <- function(file, lon, lat, cache) {
+  if (file.exists(cache)) {
+    cached <- read_csv(cache, show_col_types = FALSE)
+    if (identical(round(cached$lon, 6), round(lon, 6)) &&
+        identical(round(cached$lat, 6), round(lat, 6))) return(cached$code)
+  }
+  inp <- tempfile(fileext = ".txt")
+  writeLines(sprintf("%.7f %.7f", lon, lat), inp)
+  proj <- file.path(dirname(gdal_bin), "share", "proj")
+  out <- system2(file.path(gdal_bin, "gdallocationinfo"), c("-valonly", "-wgs84", shQuote(file)),
+                 stdin = inp, stdout = TRUE,
+                 env = c(paste0("PROJ_DATA=", proj), paste0("PROJ_LIB=", proj)))
+  stopifnot(length(out) == length(lon))
+  code <- as.numeric(out)
+  write_csv(tibble(lon, lat, code), cache)
+  code
+}
+
+is_wet <- function(code) !is.na(code) & between(code, 1, 21)
+
+national_pts <- supplies |> st_drop_geometry() |> filter(map_set == "National")
+national_wet <- map(1:5, \(k) {
+  code <- point_codes(national_tifs[k], national_pts$lon, national_pts$lat,
+                      file.path(lecz_cache, sprintf("point_codes_us_cat%d.csv", k)))
+  tibble(wsd_source_id = national_pts$wsd_source_id, category = k,
+         wet_point = is_wet(code), wet_buffer = NA)
+})
+
+socal_pts <- supplies |> filter(map_set == "Southern California")
+socal_bufs <- socal_pts |> st_transform(5070) |> st_buffer(100) |> st_transform(4326)
+socal_wet <- map(1:2, \(k) {
+  r <- rast(socal_tifs[k])
+  levels(r) <- NULL
+  at_point <- terra::extract(r, vect(socal_pts), ID = FALSE)[[1]]
+  in_buffer <- terra::extract(r, vect(socal_bufs)) |>
+    rename(code = 2) |>
+    group_by(ID) |>
+    summarize(wet = any(is_wet(code)))
+  tibble(wsd_source_id = socal_pts$wsd_source_id, category = k,
+         wet_point = is_wet(at_point),
+         wet_buffer = in_buffer$wet[match(seq_len(nrow(socal_pts)), in_buffer$ID)])
+})
+
+slosh <- bind_rows(national_wet, socal_wet) |>
+  group_by(wsd_source_id) |>
+  summarize(min_cat = suppressWarnings(min(category[wet_point])),
+            min_cat_buffer = suppressWarnings(min(category[coalesce(wet_buffer, FALSE)]))) |>
+  mutate(across(c(min_cat, min_cat_buffer), \(x) if_else(is.infinite(x), NA_real_, x)))
+
+supplies <- supplies |>
+  left_join(slosh, by = "wsd_source_id") |>
+  mutate(
+    cat3_point = coalesce(min_cat <= 3, FALSE),
+    elevation = cut(coast_elev_m, c(-Inf, 5, 10, Inf),
+                    labels = c("<= 5 m", "5-10 m", "> 10 m"))
+  )
+
+supplies |>
+  st_drop_geometry() |>
+  count(map_set, lecz) |>
+  pivot_wider(names_from = map_set, values_from = n, values_fill = 0) |>
+  kable(caption = paste0("Coastal supplies by LECZ zone class (",
+                         sum(supplies$lecz_water_cell),
+                         " fell in a water cell and took a neighbour's class)"))
+
+supplies |>
+  st_drop_geometry() |>
+  filter(park_point) |>
+  transmute(park_unit, wsd_source_id, map_set,
+            `elevation (m)` = round(coast_elev_m, 1),
+            `distance to shore (km)` = round(coast_dist_m / 1000, 2),
+            `LECZ zone` = lecz, `Cat 3 at the point` = cat3_point) |>
+  kable(caption = paste("Coastal supplies with no coordinates of their own, placed at a",
+                        "point inside their park by get_wsd(): their tests describe that",
+                        "point, not the supply"))
+```
+
+## LECZ zone vs. Cat 3, and vs. point elevation
+
+National map only (where Cat 3 exists), and only supplies with their own
+coordinates: the park-point supplies above would count one arbitrary point many
+times (CACO's 16 share one).
+
+```{r}
+national <- supplies |>
+  st_drop_geometry() |>
+  filter(map_set == "National", !park_point)
+
+national |>
+  count(lecz, `Cat 3` = if_else(cat3_point, "Flooded", "Not flooded")) |>
+  pivot_wider(names_from = `Cat 3`, values_from = n, values_fill = 0) |>
+  mutate(`Share flooded` = Flooded / (Flooded + `Not flooded`)) |>
+  kable(digits = 2, caption = "LECZ zone class vs. Cat 3 at the point")
+
+national |>
+  count(lecz, elevation) |>
+  pivot_wider(names_from = elevation, values_from = n, values_fill = 0) |>
+  kable(caption = "LECZ zone class vs. 3DEP point elevation")
+```
+
+## Which test reproduces Cat 3 best?
+
+Each candidate exposure test scored against Cat 3 at the point, on the national
+map. *Caught* is the share of Cat 3-flooded supplies the test flags; *precision*
+is the share of flagged supplies that Cat 3 floods; kappa corrects agreement for
+chance. The 5 m tests are the candidates for the fallback where there's no map.
+
+```{r}
+d_weight <- function(dist_m) pmax(0, 1 - dist_m / 50000)
+e_weight <- function(elev_m) 1 - pmin(elev_m / 10, 1)
+
+tests <- national |>
+  transmute(
+    cat3 = cat3_point,
+    `3DEP <= 10 m` = coast_elev_m <= 10,
+    `3DEP <= 5 m` = coast_elev_m <= 5,
+    `3DEP <= 5 m, <= 5 km` = coast_elev_m <= 5 & coast_dist_m <= 5000,
+    `LECZ zone 0-10 m` = lecz_class %in% 1:2,
+    `LECZ zone 0-5 m` = lecz_class %in% 1,
+    `LECZ zone 0-5 m and 3DEP <= 5 m` = lecz_class %in% 1 & coast_elev_m <= 5,
+    `Current weight >= 0.5` = sqrt((d_weight(coast_dist_m)^2 + e_weight(coast_elev_m)^2) / 2) >= 0.5,
+    `Product weight > 0` = d_weight(coast_dist_m) * pmin(1, e_weight(coast_elev_m)) > 0
+  )
+
+kappa <- function(pred, truth) {
+  po <- mean(pred == truth)
+  pe <- mean(pred) * mean(truth) + mean(!pred) * mean(!truth)
+  (po - pe) / (1 - pe)
+}
+
+tests |>
+  pivot_longer(-cat3, names_to = "Test", values_to = "flag") |>
+  mutate(Test = fct_inorder(Test)) |>
+  group_by(Test) |>
+  summarize(Flagged = sum(flag),
+            Agree = mean(flag == cat3),
+            Caught = sum(flag & cat3) / sum(cat3),
+            Precision = sum(flag & cat3) / sum(flag),
+            Kappa = kappa(flag, cat3)) |>
+  kable(digits = 2, caption = paste(nrow(tests), "national-map supplies;",
+                                    sum(tests$cat3), "flooded at Cat 3"))
+```
+
+## LECZ only: dry, or outside the model?
+
+The maps code dry and not modelled the same way, so a supply the LECZ includes
+but Cat 3 doesn't flood may just be outside a SLOSH basin. For each such supply
+(with its own coordinates), the largest Cat 4 wet share of any 250 m cell within
+1 km and 3 km. Cat 4 floods the low shoreline almost everywhere the model runs,
+so a low supply with no Cat 4 flooding within 3 km is most likely outside the
+model, not dry.
+
+```{r}
+lecz_only <- supplies |>
+  filter(map_set == "National", !park_point, lecz_class %in% 1:2, !cat3_point)
+
+near_cat4 <- function(pts, radius_m) {
+  bufs <- pts |> st_transform(5070) |> st_buffer(radius_m) |> st_transform(4326)
+  terra::extract(wet4, vect(bufs), fun = max, na.rm = TRUE, ID = FALSE)[[1]]
+}
+
+lecz_only <- lecz_only |>
+  mutate(cat4_1km = near_cat4(lecz_only, 1000),
+         cat4_3km = near_cat4(lecz_only, 3000),
+         reach = case_when(cat4_1km > 0 ~ "Cat 4 floods within 1 km",
+                           cat4_3km > 0 ~ "Cat 4 floods within 1-3 km",
+                           TRUE ~ "No Cat 4 flooding within 3 km"))
+
+lecz_only |>
+  st_drop_geometry() |>
+  count(park_unit, reach) |>
+  pivot_wider(names_from = reach, values_from = n, values_fill = 0) |>
+  kable(caption = paste(nrow(lecz_only), "supplies in the LECZ zone that Cat 3 doesn't flood"))
+
+lecz_only |>
+  st_drop_geometry() |>
+  filter(reach == "No Cat 4 flooding within 3 km") |>
+  transmute(park_unit, wsd_source_id, lecz,
+            `elevation (m)` = round(coast_elev_m, 1),
+            `distance to shore (km)` = round(coast_dist_m / 1000, 2)) |>
+  kable(caption = "LECZ-only supplies most likely outside the SLOSH model")
+```
+
+## Where there's no map
+
+The northern Pacific supplies at or below 10 m, under the 5 m / 5 km fallback
+and under the LECZ zone. The datum caveat from the literature review applies to
+both: the LECZ is built on MERIT (EGM96 geoid), the point elevation on NAVD88,
+and neither is referenced to local high water.
+
+```{r}
+supplies |>
+  st_drop_geometry() |>
+  filter(map_set == "None", coast_elev_m <= 10 | lecz_class %in% 1:2) |>
+  transmute(park_unit, wsd_source_id,
+            `elevation (m)` = round(coast_elev_m, 1),
+            `distance to shore (km)` = round(coast_dist_m / 1000, 2),
+            `5 m / 5 km fallback` = coast_elev_m <= fallback_elev_m &
+              coast_dist_m <= fallback_dist_km * 1000,
+            `LECZ zone` = lecz,
+            `Placed at a park point` = park_point) |>
+  arrange(`elevation (m)`) |>
+  kable()
+
+supplies |>
+  st_drop_geometry() |>
+  filter(map_set == "None") |>
+  count(park_unit, lecz) |>
+  pivot_wider(names_from = lecz, values_from = n, values_fill = 0) |>
+  kable(caption = "All northern Pacific supplies by LECZ zone class")
+```
+
+## Map of the supplies
+
+Each supply by how the LECZ zone and Cat 3 classify it (Cat 2 within 100 m in
+Southern California; no map in the rest of the Pacific). Click for details.
+
+```{r}
+agreement_levels <- c("Both", "LECZ only", "Cat 3 only", "Neither",
+                      "No map, in LECZ", "No map, not in LECZ")
+
+map_pts <- supplies |>
+  mutate(
+    in_lecz = lecz_class %in% 1:2,
+    flooded = case_when(map_set == "National" ~ cat3_point,
+                        map_set == "Southern California" ~ coalesce(min_cat_buffer <= 2, FALSE),
+                        TRUE ~ NA),
+    agreement = factor(case_when(
+      is.na(flooded) & in_lecz ~ "No map, in LECZ",
+      is.na(flooded) ~ "No map, not in LECZ",
+      flooded & in_lecz ~ "Both",
+      in_lecz ~ "LECZ only",
+      flooded ~ "Cat 3 only",
+      TRUE ~ "Neither"
+    ), agreement_levels),
+    popup = paste0("<b>", park_unit, "</b> ", wsd_source_id,
+                   "<br>LECZ zone: ", lecz,
+                   "<br>3DEP elevation: ", round(coast_elev_m, 1), " m",
+                   "<br>Distance to shore: ", round(coast_dist_m / 1000, 2), " km",
+                   "<br>Weakest category flooding the point: ",
+                   if_else(is.na(min_cat), "none", paste("Cat", min_cat)),
+                   "<br>Location confidence: ", location_confidence,
+                   if_else(park_point, "<br><b>No coordinates: placed at a park point</b>", ""))
+  )
+
+agreement_pal <- colorFactor(c(overlap_cols[4], overlap_cols[2], overlap_cols[3], "grey60",
+                               "#1b9e77", "#a6d8c9"), levels = agreement_levels)
+
+leaflet(map_pts, height = 650) |>
+  addProviderTiles(providers$Esri.WorldGrayCanvas) |>
+  fitBounds(-125, 24, -66, 49.5) |>
+  addCircleMarkers(radius = 5, stroke = TRUE, color = "black", weight = 0.5,
+                   fillColor = ~agreement_pal(agreement), fillOpacity = 0.9, popup = ~popup) |>
+  addLegend("bottomright", pal = agreement_pal, values = ~agreement,
+            title = "LECZ zone vs. map")
+```
+
+## Park close-ups
+
+The six parks with the most national-map supplies where the LECZ zone and Cat 3
+disagree, at the map's own 10 m cells. Dark blue: wet at Cat 3. Light blue: wet
+only at Cat 4, which shows how far the model reaches; a straight edge to the
+flooding is the edge of a SLOSH model basin, beyond which the map says nothing.
+Orange outline: LECZ zone (0 to 10 m). Black outline: park boundary. Points
+coloured as in the map above.
+
+```{r}
+closeup_parks <- map_pts |>
+  st_drop_geometry() |>
+  filter(map_set == "National", agreement %in% c("LECZ only", "Cat 3 only")) |>
+  count(park_unit, sort = TRUE) |>
+  slice_head(n = 6) |>
+  pull(park_unit)
+
+park_wet <- function(unit, category) {
+  out <- file.path(lecz_cache, sprintf("park_cat%d_%s.tif", category, unit))
+  if (!file.exists(out)) {
+    pts <- filter(supplies, park_unit == unit)
+    b <- st_bbox(c(st_geometry(filter(parks, UNIT_CODE == unit)), st_geometry(pts)))
+    pad <- 0.01
+    run_gdal("gdal_translate", c("-q", "-projwin", b["xmin"] - pad, b["ymax"] + pad,
+                                 b["xmax"] + pad, b["ymin"] - pad, "-co", "COMPRESS=DEFLATE",
+                                 shQuote(national_tifs[category]), shQuote(out)))
+  }
+  r <- rast(out)
+  crs(r) <- "EPSG:4269"
+  levels(r) <- NULL
+  ifel(r >= 1 & r <= 21, 1, NA)
+}
+```
+
+```{r, fig.width = 14, fig.height = 20}
+par(mfrow = c(3, 2))
+walk(closeup_parks, \(unit) {
+  wet <- park_wet(unit, 3)
+  wet4 <- park_wet(unit, 4)
+  lecz_poly <- crop(lecz_global, ext(wet), snap = "out") |>
+    classify(cbind(c(5, 10, 31), c(1, 1, NA))) |>
+    as.polygons(dissolve = TRUE)
+  pts <- filter(map_pts, park_unit == unit)
+  title <- paste0(unit, ": ", sum(pts$agreement == "LECZ only"), " LECZ only, ",
+                  sum(pts$agreement == "Cat 3 only"), " Cat 3 only, ",
+                  sum(pts$agreement == "Both"), " both, ",
+                  sum(pts$agreement == "Neither"), " neither")
+  if (global(wet4, "notNA")[[1]] > 0) {
+    plot(wet4, col = "#c6dbef", legend = FALSE, maxcell = 5e6, main = title,
+         background = "grey95", mar = c(2, 2, 3, 2))
+    if (global(wet, "notNA")[[1]] > 0) {
+      plot(wet, col = "#4a90d9", legend = FALSE, maxcell = 5e6, add = TRUE)
+    }
+  } else {
+    plot(ext(wet), main = paste(title, "(no SLOSH flooding in this window)"),
+         mar = c(2, 2, 3, 2))
+  }
+  if (nrow(lecz_poly) > 0) lines(lecz_poly, col = "#e6ab02", lwd = 1.5)
+  lines(vect(filter(parks, UNIT_CODE == unit)), col = "black", lwd = 1)
+  xy <- st_coordinates(pts)
+  points(xy[, 1], xy[, 2], pch = 21, cex = 1.6, bg = agreement_pal(pts$agreement), col = "black")
+})
+par(mfrow = c(1, 1))
+```
+
+# 4. Weighting structures
+
+The change (median of 4, metres, decreases set to 0) at each supply's nearest
+station within 50 km, times a weight. *Gated* options give an unexposed supply
+`NA`, leaving it out of scaling; the others score every supply within 50 km and
+give 0 where the weight is 0.
+
+| Option | Weight | Gated |
+|---|---|---|
+| Current | `sqrt((d^2 + e^2) / 2)`, `d` from 1 at the shore to 0 at 50 km, `e` from 1 at sea level to 0 at 10 m (point elevation, as coded) | No |
+| Product | `d * e` (`e` kept within 0 to 1) | No |
+| LECZ RMS | The current formula with the LECZ zone for `e`: 1 in 0-5 m, 0.5 in 5-10 m, 0 above | No |
+| LECZ zone | 1 in the LECZ zone (0-10 m) | Yes |
+| LECZ graded | 1 in 0-5 m, 0.5 in 5-10 m | Yes |
+| Cat 3 (proposed) | 1 inside Cat 3 at the point; Southern California Cat 2 within 100 m; elsewhere 5 m / 5 km | Yes |
+| Cat 3 and LECZ | 1 if Cat 3 (as above) and in the LECZ zone | Yes |
+| Cat 3 or LECZ 0-5 | 1 if Cat 3 (as above) or in LECZ 0-5 m | Yes |
+| None | 1 everywhere | No |
+
+```{r}
+stations <- st_read(here("data", "rapid", "inputs", "storm_surge",
+                         "storm_surge_RP10_muis_2023.gpkg"), quiet = TRUE) |>
+  filter(between(lon, -130, -60), between(lat, 20, 52)) |>
+  mutate(change_m = as.numeric(future_mean) - as.numeric(reference_mean)) |>
+  group_by(station_idx) |>
+  summarize(change_m = median(change_m), .groups = "drop") |>
+  st_transform(5070)
+
+supplies_5070 <- st_transform(supplies, 5070)
+nearest <- st_nearest_feature(supplies_5070, stations)
+station_km <- as.numeric(st_distance(supplies_5070, stations[nearest, ], by_element = TRUE)) / 1000
+
+weights <- supplies |>
+  st_drop_geometry() |>
+  mutate(
+    change_m = if_else(station_km > 50, NA_real_, pmax(stations$change_m[nearest], 0)),
+    d = d_weight(coast_dist_m),
+    e_as_coded = e_weight(coast_elev_m),
+    e = pmin(1, e_as_coded),
+    z = case_when(lecz_class == 1 ~ 1, lecz_class == 2 ~ 0.5, TRUE ~ 0),
+    cat3_exposed = case_when(
+      map_set == "National" ~ cat3_point,
+      map_set == "Southern California" ~ coalesce(min_cat_buffer <= 2, FALSE),
+      TRUE ~ coast_elev_m <= fallback_elev_m & coast_dist_m <= fallback_dist_km * 1000
+    ),
+    `Current` = sqrt((d^2 + e_as_coded^2) / 2),
+    `Product` = d * e,
+    `LECZ RMS` = sqrt((d^2 + z^2) / 2),
+    `LECZ zone` = as.numeric(z > 0),
+    `LECZ graded` = z,
+    `Cat 3 (proposed)` = as.numeric(cat3_exposed),
+    `Cat 3 and LECZ` = as.numeric(cat3_exposed & z > 0),
+    `Cat 3 or LECZ 0-5` = as.numeric(cat3_exposed | z == 1),
+    `None` = 1
+  )
+
+options_order <- c("Current", "Product", "LECZ RMS", "LECZ zone", "LECZ graded",
+                   "Cat 3 (proposed)", "Cat 3 and LECZ", "Cat 3 or LECZ 0-5", "None")
+gated_options <- c("LECZ zone", "LECZ graded", "Cat 3 (proposed)", "Cat 3 and LECZ",
+                   "Cat 3 or LECZ 0-5")
+
+scores <- weights |>
+  select(wsd_source_id, park_unit, region, map_set, change_m, cat3_exposed, park_point,
+         all_of(options_order)) |>
+  pivot_longer(all_of(options_order), names_to = "option", values_to = "weight") |>
+  mutate(option = factor(option, options_order),
+         gated = option %in% gated_options,
+         raw = if_else(gated & weight == 0, NA_real_, change_m * weight)) |>
+  group_by(option) |>
+  mutate(norm = scales::rescale(raw),
+         top10 = !is.na(raw) & percent_rank(raw) >= 0.9) |>
+  ungroup()
+```
+
+## Who gets scored
+
+*Weight above 0* is the set each option treats as exposed. The last two columns
+compare that set with the proposed Cat 3 set.
+
+```{r}
+proposed <- weights |> filter(cat3_exposed, !is.na(change_m)) |> pull(wsd_source_id)
+
+scores |>
+  group_by(option) |>
+  summarize(
+    `Scored (not NA)` = sum(!is.na(raw)),
+    `Weight above 0` = sum(weight > 0 & !is.na(change_m)),
+    `Median weight, Cat 3 exposed` = median(weight[cat3_exposed]),
+    `Median weight, not exposed` = median(weight[!cat3_exposed]),
+    `Cat 3 exposed, weight 0` = sum(cat3_exposed & weight == 0 & !is.na(change_m)),
+    `Not exposed, weight above 0` = sum(!cat3_exposed & weight > 0 & !is.na(change_m)),
+    `Weight above 0, placed at a park point` = sum(park_point & weight > 0 & !is.na(change_m)),
+    `Same set as Cat 3 (IoU)` = sum(weight > 0 & wsd_source_id %in% proposed & !is.na(change_m)) /
+      length(union(proposed, wsd_source_id[weight > 0 & !is.na(change_m)]))
+  ) |>
+  kable(digits = 2, caption = paste(n_distinct(scores$wsd_source_id), "coastal supplies;",
+                                    length(proposed), "exposed under the proposed rule"))
+```
+
+## How they rank the exposed supplies
+
+Spearman correlation with the proposed option over the supplies both give a
+weight above 0, and how many of the proposed top 10% each option keeps.
+
+```{r}
+proposed_scores <- scores |>
+  filter(option == "Cat 3 (proposed)", !is.na(raw)) |>
+  select(wsd_source_id, proposed_raw = raw, proposed_top10 = top10)
+
+scores |>
+  inner_join(proposed_scores, by = "wsd_source_id") |>
+  filter(weight > 0) |>
+  group_by(option) |>
+  summarize(`Supplies compared` = n(),
+            `Rank correlation` = cor(raw, proposed_raw, method = "spearman"),
+            `Proposed top 10% also top 10% here` = sum(top10 & proposed_top10),
+            .groups = "drop") |>
+  left_join(scores |> group_by(option) |>
+              summarize(`Top 10% parks` = paste(sort(unique(park_unit[top10])), collapse = ", ")),
+            by = "option") |>
+  kable(digits = 2, caption = paste(sum(proposed_scores$proposed_top10),
+                                    "supplies in the proposed top 10%"))
+```
+
+```{r, fig.width = 12, fig.height = 7}
+scores |>
+  filter(!is.na(norm)) |>
+  mutate(cat3 = if_else(cat3_exposed, "Exposed (Cat 3)", "Not exposed")) |>
+  ggplot(aes(norm, fill = cat3)) +
+  geom_histogram(binwidth = 0.05, boundary = 0) +
+  facet_wrap(~ option, nrow = 3) +
+  scale_fill_manual(values = c("Exposed (Cat 3)" = "#4a90d9", "Not exposed" = "grey70")) +
+  labs(x = "Scaled score", y = "Supplies", fill = NULL,
+       title = "Scaled storm surge score under each weighting") +
+  theme_bw() +
+  theme(legend.position = "bottom")
+```
+
+## In the coastal factor
+
+The app's coastal factor: min-max each of SLR inundation, saltwater intrusion and
+storm surge, Euclidean distance with `na.rm = TRUE`, min-max again (copied from
+`nps_wsva_app/calc_vulnerability_index.R`). SLR inundation and saltwater
+intrusion come from the app's `final_indicators.csv`. Overlap of each option's
+factor top 25% with the proposed option's.
+
+```{r}
+minmax_norm <- function(x) {
+  if (all(is.na(x))) return(rep(NA_real_, length(x)))
+  rng <- range(x, na.rm = TRUE)
+  if (rng[2] == rng[1]) return(ifelse(is.na(x), NA_real_, 0))
+  (x - rng[1]) / (rng[2] - rng[1])
+}
+
+euclid_factor <- function(...) {
+  mat <- cbind(...)
+  all_na <- rowSums(!is.na(mat)) == 0
+  out <- sqrt(rowSums(mat^2, na.rm = TRUE))
+  out[all_na] <- NA_real_
+  minmax_norm(out)
+}
+
+coastal <- read_csv(here("..", "nps_wsva_app", "app_data", "final_indicators.csv"),
+                    show_col_types = FALSE) |>
+  select(wsd_source_id, exp_inundation_slr, exp_swi) |>
+  mutate(slr = minmax_norm(exp_inundation_slr), swi = minmax_norm(exp_swi))
+
+factor_long <- scores |>
+  select(wsd_source_id, option, raw) |>
+  right_join(coastal |> select(wsd_source_id, slr, swi) |>
+               crossing(option = factor(options_order, options_order)),
+             by = c("wsd_source_id", "option")) |>
+  group_by(option) |>
+  mutate(surge = minmax_norm(raw),
+         factor = euclid_factor(slr, swi, surge),
+         top25 = !is.na(factor) & factor >= quantile(factor, 0.75, na.rm = TRUE),
+         surge_largest = !is.na(surge) & surge >= coalesce(pmax(slr, swi, na.rm = TRUE), 0)) |>
+  ungroup()
+
+proposed_factor <- factor_long |>
+  filter(option == "Cat 3 (proposed)") |>
+  select(wsd_source_id, factor_p = factor, top25_p = top25)
+
+factor_long |>
+  left_join(proposed_factor, by = "wsd_source_id") |>
+  group_by(option) |>
+  summarize(`Top 25%` = sum(top25),
+            `Also top 25% under proposed` = sum(top25 & top25_p),
+            `Top 25% where surge is the largest term` = sum(top25 & surge_largest),
+            `Rank correlation with proposed` = cor(factor, factor_p, method = "spearman",
+                                                   use = "complete.obs")) |>
+  kable(digits = 2, caption = "Coastal impacts factor under each storm surge weighting")
+```
+
+# Write-up
+
+All three decisions hold up against the LECZ zone.
+
+**1. Map, not LECZ: confirmed.** The LECZ contains the surge zone, but it is two
+to three times larger.
+
+- *Zones.* 97% (Atlantic) and 99% (Gulf) of the land Cat 3 floods lies in the
+  LECZ, and 95-96% at Cat 4. The other way round, Cat 3 floods only 34% of the
+  Atlantic LECZ and 44% of the Gulf LECZ (45% and 54% of the 0-5 m band, 19% and
+  28% of the 5-10 m band). Even Cat 4 reaches only 42% and 55%. Overlap
+  (intersection over union) is 0.33 and 0.44. In Southern California, Cat 2
+  floods 12% of the LECZ.
+- *Parks.* Overlap ranges from 0.16 (GEWA) to 0.69 (FOPU); CACO 0.24, EVER 0.49,
+  BICY 0.36. BICY's northern half is outside the SLOSH model basin (the straight
+  diagonal edge on the maps), and DRTO isn't modelled at all (0).
+- *Supplies.* Of the 300 national-map supplies with their own coordinates, 89 are
+  inside Cat 3. Cat 3 floods 67% of those in the LECZ 0-5 m class, 44% in 5-10 m
+  and 3% above the LECZ. As an exposure test, the LECZ zone catches 94% of the
+  Cat 3 supplies but only 63% of the supplies it flags flood (kappa 0.62; 0-5 m
+  alone 0.61). The supply's own 3DEP elevation at 5 m does better (kappa 0.77,
+  catches 96%, 76% of flags flood), and the current weight does far worse
+  (kappa 0.11).
+- *Where they disagree, the map is usually right.* Of the 50 supplies in the
+  LECZ that Cat 3 doesn't flood, 46 have Cat 4 flooding within 1 km, so the
+  model runs there and the point stays dry: the LECZ is over-including (CACO 13,
+  EVER 9, ACAD 5). Four are most likely outside the model: DRTO's three and
+  BICY_WS_006_01, as the other notebook found. Three BICY supplies (013, 016, 017)
+  sit on the straight basin edge with flooding on one side only, so they are edge
+  cases. Going the other way, Cat 3 floods 5 supplies the LECZ leaves out, and in
+  the New Jersey Meadowlands it floods a large area the LECZ leaves out (red on
+  the New York map), most likely where MERIT reads built-up ground as high.
+
+**2. No weight after the gate: confirmed.** The weight changes which supplies
+are scored, not their order.
+
+- Over the exposed supplies each option scores (107 to 114), every weighting
+  ranks them with a correlation of 0.94 to 1.00 against the proposed option's
+  plain change. The order comes from the station.
+- Who gets scored is where they differ. Gating on the LECZ zone scores 153
+  supplies: it adds 46 that Cat 3 doesn't flood and drops 7 it does (overlap
+  0.67). The ungated weights (current, LECZ RMS, product, none) score all 345
+  within 50 km. "Cat 3 and LECZ" drops the same 7 exposed supplies, whose 250 m
+  cell is outside the LECZ; "Cat 3 or LECZ 0-5" adds 30 the map doesn't flood.
+- In the coastal factor, none of this matters much: every option keeps 108 or
+  109 of the proposed option's top 25% (109 supplies), with a rank correlation
+  of 0.91 to 1.00, and surge is the largest of the three terms for 1 supply in
+  the top 25% under every option. SLR inundation and saltwater intrusion set the
+  factor.
+
+**3. The 5 m / 5 km fallback: confirmed; the LECZ zone is not a better one.**
+The LECZ has the one property the fallback lacks (it only counts low ground
+connected to the coast), but its 250 m cells are too coarse for a steep
+shoreline. In the northern Pacific it misses PORE_WS_005_01 (4.7 m, 10 m from
+the shore) and takes in PORE_WS_015_01 (11.8 m), OLYM_WS_020_01 (11.3 m) and
+REDW_WS_008_01 (5.8 m). The fallback takes PORE_WS_005_01 and REDW_WS_010_01, as
+before. On the national map the 5 km limit lowers the catch to 69% (Cat 3 runs
+far inland across the Florida wetlands), which is why it is only used where the
+coast is steep.
+
+**Found along the way.** Neither changes a decision, but both change inputs.
+
+- *Supplies with no coordinates.* 34 of the 409 coastal supplies have no
+  coordinates of their own; `get_wsd()` places them at a point inside their park
+  (`coords_flag == "Centroid"`). 24 of them count as Cat 3 exposed: 16 CACO
+  supplies share one point and 8 EVER supplies another. So a fifth of the 114
+  exposed supplies are judged at a park point, not at the supply. The point also
+  depends on `sf_use_s2()`: with s2 off, as `explore_surge_spatial_weight.Rmd`
+  sets it before `get_wsd()`, five coastal ones move (up to 92 km), while
+  `coastal_site_geometry.csv` was built with s2 on. This notebook loads with s2
+  on and leaves these supplies out of the point comparisons.
+- *The Cat 5 map stops at about 36.8° N.* Its raster only covers the coast
+  south of 36.76° N and west of 75.39° W. `explore_surge_spatial_weight.Rmd`
+  section 8 used to look for Cat 5 flooding within 3 km to find supplies outside
+  the model, so it flagged ACAD_WS_028_01 and the two CACO_WS_041 supplies only
+  because Cat 5 has no data in New England. It now uses Cat 4 (mapped
+  everywhere), and only DRTO's three and BICY_WS_006_01 look unmodelled, as here.
+
+**Lakes count as LECZ.** MERIT's land mask treats large lakes as land, so Lake
+Pontchartrain and Lake Okeechobee are LECZ 0-5 m, and SLOSH leaves them dry:
+they show as "LECZ only" on the maps. Together they are about 3,500 km² of the
+roughly 207,000 km² of LECZ, so the "Cat 3 floods X% of the LECZ" shares are
+low by under a point. The conclusion doesn't change.
+
+**What this doesn't test.** The LECZ (MERIT, EGM96 geoid) and the 3DEP
+elevations (NAVD88) use different vertical datums, and neither is referenced to
+local high water. Neither the LECZ nor SLOSH includes sea-level rise or waves.
