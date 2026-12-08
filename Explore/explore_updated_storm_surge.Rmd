@@ -70,18 +70,26 @@ one. The paper leads with RP10 for the same reason.
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+knitr::opts_knit$set(root.dir = here::here())
 ```
+
+Data paths come from `npswavacore::wava_data_path()`, so the notebook reads the
+data folder set by the `wava.data_dir` option or the `WAVA_DATA_DIR` environment
+variable, or the repo's `data` link if neither is set.
 
 ```{r}
 source("setup.R")
 
-stations_path <- here("data", "rapid", "inputs", "storm_surge", "storm_surge_RP10_muis_2023.gpkg")
-slosh_cat3_path <- here("data", "rapid", "inputs", "storm_surge", "slosh",
-                        "us_Category3_MOM_Inundation_HIGH.tif")
-slosh_socal_cat2_path <- here("data", "all", "coast_comp_data", "NHC National Storm Surge Risk Maps",
-                              "Southern_California_SLOSH_MOM_Inundation_v3",
-                              "scp_Category2_MOM_Inundation_HIGH.tif")
-coast_geometry_path <- here("data", "rapid", "inputs", "coast_comp", "coastal_site_geometry.csv")
+stations_path <- npswavacore::wava_data_path("rapid", "inputs", "storm_surge",
+                                             "storm_surge_RP10_muis_2023.gpkg")
+slosh_cat3_path <- npswavacore::wava_data_path("rapid", "inputs", "storm_surge", "slosh",
+                                               "us_Category3_MOM_Inundation_HIGH.tif")
+slosh_socal_cat2_path <- npswavacore::wava_data_path(
+  "all", "coast_comp_data", "NHC National Storm Surge Risk Maps",
+  "Southern_California_SLOSH_MOM_Inundation_v3", "scp_Category2_MOM_Inundation_HIGH.tif")
+coast_geometry_path <- npswavacore::wava_data_path("rapid", "inputs", "coast_comp",
+                                                   "coastal_site_geometry.csv")
+cusp_dir <- npswavacore::wava_data_path("all", "coast_comp_data", "NOAA_CUSP")
 
 coast_region <- function(lon, lat) {
   case_when(
@@ -90,6 +98,15 @@ coast_region <- function(lon, lat) {
     TRUE ~ "Atlantic"
   )
 }
+
+# One colour per exposure rule, used for the map layers and the histogram
+rule_levels <- c("National map (Category 3)",
+                 "Southern California map (Category 2)",
+                 "No map (5 m and 5 km)")
+rule_colours <- setNames(c("#1f78b4", "#6a3d9a", "#1b9e77"), rule_levels)
+
+# The change: grey where not exposed (NA), black to yellow to red
+change_ramp <- c("black", "yellow", "red")
 ```
 
 ```{r, results = "hide"}
@@ -105,6 +122,16 @@ surge <- calc_storm_surge_exposure(
   verbose = FALSE
 )
 
+# Which rule applies to each supply, worked out the same way as in
+# calc_storm_surge_exposure(): the national map where its extent covers the
+# supply, then the Southern California map, then the no-map rule.
+slosh_extent <- function(path) as.vector(terra::ext(terra::rast(path)))
+national_ext <- slosh_extent(slosh_cat3_path)
+socal_ext <- slosh_extent(slosh_socal_cat2_path)
+inside <- function(lon, lat, e) {
+  lon >= e["xmin"] & lon <= e["xmax"] & lat >= e["ymin"] & lat <= e["ymax"]
+}
+
 coords <- st_coordinates(st_transform(water_supplies, 4269))
 supply_info <- water_supplies |>
   st_drop_geometry() |>
@@ -113,12 +140,164 @@ supply_info <- water_supplies |>
             region = coast_region(lon, lat)) |>
   distinct(wsd_source_id, park_unit, park_name, .keep_all = TRUE)
 
+coast_geometry <- read_csv(coast_geometry_path, show_col_types = FALSE) |>
+  distinct(wsd_source_id, park_unit, park_name, .keep_all = TRUE)
+
 surge <- surge |>
   distinct(wsd_source_id, park_unit, park_name, .keep_all = TRUE) |>
   left_join(supply_info, by = c("wsd_source_id", "park_unit", "park_name")) |>
-  mutate(change_cm = 100 * raw_surge_change_m)
+  left_join(select(coast_geometry, wsd_source_id, park_unit, park_name,
+                   coast_dist_m, coast_elev_m),
+            by = c("wsd_source_id", "park_unit", "park_name")) |>
+  mutate(change_cm = 100 * raw_surge_change_m,
+         rule = factor(case_when(
+           inside(lon, lat, national_ext) ~ rule_levels[1],
+           inside(lon, lat, socal_ext) ~ rule_levels[2],
+           TRUE ~ rule_levels[3]
+         ), levels = rule_levels))
 
 exposed <- surge |> filter(surge_exposed)
+```
+
+## Map layers
+
+The maps below show where each rule counts a supply as exposed. The layers are
+built once, which takes about 12 minutes, and saved in the user cache folder
+(`tools::R_user_dir("nps_wsva_dev", "cache")`). Delete its `storm_surge_map`
+folder to rebuild them. They are for display only, and coarser than the test:
+
+- **National map (Category 3):** the wet cells (codes 1–21), at about 300 m.
+  A block is shaded if any 10 m cell in it is wet.
+- **Southern California map (Category 2):** the same, at about 100 m.
+- **No map:** land at or below 5 m within 5 km of the NOAA CUSP shoreline,
+  outside both maps. The 5 km line is drawn dashed. The elevation is a ~100 m
+  terrain model from `elevatr`, not the USGS point elevations the test uses, and
+  land below sea level is left out of the shading. So a supply near the edge can
+  be shaded differently from its own result.
+
+```{r}
+layer_dir <- file.path(tools::R_user_dir("nps_wsva_dev", "cache"), "storm_surge_map")
+dir.create(layer_dir, recursive = TRUE, showWarnings = FALSE)
+
+# The wet cells of a SLOSH map as polygons. Aggregating by the minimum keeps a
+# block if any of its cells is wet (wet codes 1–21 are below 99 and 255).
+wet_polygons <- function(path, fact, tolerance_m) {
+  r <- terra::rast(path)
+  levels(r) <- NULL
+  r <- terra::aggregate(r, fact = fact, fun = "min", na.rm = TRUE)
+  wet <- terra::classify(r, rbind(c(0.5, 21.5, 1)), others = NA)
+  terra::as.polygons(wet) |>
+    st_as_sf() |>
+    st_transform(5070) |>
+    st_simplify(dTolerance = tolerance_m, preserveTopology = TRUE) |>
+    st_transform(4326)
+}
+
+extent_box <- function(e) {
+  st_as_sfc(st_bbox(c(xmin = e[["xmin"]], ymin = e[["ymin"]],
+                      xmax = e[["xmax"]], ymax = e[["ymax"]]), crs = 4269))
+}
+
+layer_files <- file.path(layer_dir, c(national = "national_cat3.rds",
+                                      socal = "socal_cat2.rds",
+                                      band = "no_map_band.rds",
+                                      low = "no_map_low.rds"))
+names(layer_files) <- c("national", "socal", "band", "low")
+
+if (!file.exists(layer_files["national"])) {
+  saveRDS(wet_polygons(slosh_cat3_path, fact = 30, tolerance_m = 250), layer_files["national"])
+}
+if (!file.exists(layer_files["socal"])) {
+  saveRDS(wet_polygons(slosh_socal_cat2_path, fact = 10, tolerance_m = 50), layer_files["socal"])
+}
+
+if (!file.exists(layer_files["band"]) || !file.exists(layer_files["low"])) {
+  # The 5 km band along the Pacific CUSP shoreline (the W120 and W125 tiles),
+  # outside both maps
+  sf_use_s2(FALSE)
+  pacific_tiles <- list.dirs(cusp_dir, recursive = FALSE)
+  pacific_tiles <- pacific_tiles[grepl("W12[05]$", pacific_tiles)]
+  shoreline <- do.call(rbind, lapply(pacific_tiles, \(d) {
+    st_read(list.files(d, "\\.shp$", full.names = TRUE), quiet = TRUE)["geometry"]
+  }))
+  band <- shoreline |>
+    st_transform(5070) |>
+    st_simplify(dTolerance = 100) |>
+    (\(x) x[!st_is_empty(x), ])() |>
+    st_buffer(5000) |>
+    st_union() |>
+    st_transform(4269) |>
+    st_difference(extent_box(socal_ext)) |>
+    st_difference(extent_box(national_ext))
+
+  # Land at or below 5 m inside the band
+  elev <- elevatr::get_elev_raster(st_sf(geometry = band), z = 10,
+                                   clip = "locations", verbose = FALSE)
+  elev <- terra::aggregate(terra::rast(elev), fact = 2, fun = "mean", na.rm = TRUE)
+  low <- terra::classify(elev, rbind(c(0, 5, 1)), others = NA, include.lowest = FALSE) |>
+    terra::as.polygons() |>
+    st_as_sf() |>
+    st_make_valid() |>
+    st_intersection(band) |>
+    st_transform(5070) |>
+    st_simplify(dTolerance = 100, preserveTopology = TRUE) |>
+    st_transform(4326)
+  sf_use_s2(TRUE)
+
+  saveRDS(st_transform(band, 4326), layer_files["band"])
+  saveRDS(low, layer_files["low"])
+}
+
+national_layer <- readRDS(layer_files["national"])
+socal_layer <- readRDS(layer_files["socal"])
+band_layer <- readRDS(layer_files["band"])
+low_layer <- readRDS(layer_files["low"])
+
+# The three rules as map layers, each in its own toggleable group
+add_rule_layers <- function(map) {
+  map |>
+    addPolygons(data = national_layer, group = rule_levels[1], stroke = FALSE,
+                fillColor = rule_colours[[1]], fillOpacity = 0.45) |>
+    addPolygons(data = socal_layer, group = rule_levels[2], stroke = FALSE,
+                fillColor = rule_colours[[2]], fillOpacity = 0.6) |>
+    addPolygons(data = low_layer, group = rule_levels[3], stroke = FALSE,
+                fillColor = rule_colours[[3]], fillOpacity = 0.5) |>
+    addPolylines(data = st_boundary(band_layer),
+                 group = rule_levels[3], color = rule_colours[[3]], weight = 1,
+                 opacity = 0.8, dashArray = "4 4") |>
+    addLegend(position = "bottomleft", colors = unname(rule_colours),
+              labels = rule_levels, title = "Exposed if (shaded)", opacity = 0.6)
+}
+
+change_pal <- colorNumeric(change_ramp, domain = range(surge$change_cm, na.rm = TRUE),
+                           na.color = "grey")
+
+supply_popup <- function(d) {
+  paste0("<b>", d$wsd_source_id, "</b><br>", d$park_name,
+         "<br>Rule: ", d$rule,
+         "<br>Exposed: ", if_else(d$surge_exposed, "yes", "no"),
+         if_else(d$surge_exposed,
+                 paste0("<br>Change: ", round(d$change_cm, 1), " cm"), ""),
+         if_else(!is.na(d$coast_dist_m),
+                 paste0("<br>Shoreline: ", round(d$coast_dist_m / 1000, 1), " km, ",
+                        round(d$coast_elev_m, 1), " m elevation"), ""))
+}
+
+# All supplies: grey where not exposed, coloured by the change where exposed
+add_change_points <- function(map, group = "Change (new method)") {
+  d <- arrange(surge, surge_exposed)
+  map |>
+    addCircleMarkers(data = d, lng = ~lon, lat = ~lat, group = group,
+                     radius = ~if_else(surge_exposed, 6, 3),
+                     color = "white", weight = 0.5, fillOpacity = 0.9,
+                     fillColor = ~change_pal(change_cm),
+                     popup = supply_popup(d)) |>
+    addLegend(position = "bottomright", pal = change_pal,
+              values = surge$change_cm[!is.na(surge$change_cm)],
+              title = "Change in the<br>10-year surge (cm)", group = group) |>
+    addLegend(position = "bottomright", colors = "grey", labels = "Not exposed (NA)",
+              opacity = 0.9, group = group)
+}
 ```
 
 # 1. Which supplies are exposed
@@ -131,21 +310,25 @@ surge |>
   kable(caption = paste("Exposed supplies, of", nrow(surge), "rapid water supplies"))
 ```
 
+Each rule's area is shaded in its colour, and every rapid water supply is a
+point: grey where it isn't exposed (`NA`), and from black (no change) through
+yellow to red (the largest change) where it is. Click a point for its details;
+the layer box at the top right turns the rules on and off.
+
 ```{r}
-exposed |>
-  group_by(Park = park_unit) |>
-  summarize(Exposed = n(),
-            `Set to 0 (decrease)` = sum(raw_surge_change_m == 0),
-            `Median change (cm)` = median(change_cm),
-            `Placeholder park point` = sum(is.na(location_confidence))) |>
-  arrange(desc(Exposed)) |>
-  kable(digits = 1, caption = "Exposed supplies by park")
+leaflet() |>
+  addProviderTiles(providers$Esri.WorldGrayCanvas) |>
+  add_rule_layers() |>
+  add_change_points() |>
+  addLayersControl(overlayGroups = c(rule_levels, "Change (new method)"),
+                   options = layersControlOptions(collapsed = FALSE))
 ```
 
-`Placeholder park point` counts supplies with no coordinates of their own, which
-sit on a point inside their park. Their exposure is that point's. The point
-depends on the `s2` setting when `get_wsd()` builds it (Q60): this notebook uses
-the default, `s2` on, like `coastal_site_geometry.csv`.
+`r sum(is.na(exposed$location_confidence))` exposed supplies have no coordinates
+of their own and sit on a placeholder point inside their park, so their exposure
+is that point's. The point depends on the `s2` setting when `get_wsd()` builds
+it (Q60): this notebook uses the default, `s2` on, like
+`coastal_site_geometry.csv`.
 
 # 2. The change at exposed supplies
 
@@ -160,12 +343,14 @@ exposed |>
   kable(digits = 1, caption = "Projected change in the 10-year surge, exposed supplies")
 ```
 
-```{r, fig.height = 4}
-ggplot(exposed, aes(change_cm, fill = region)) +
+```{r, fig.height = 5}
+ggplot(exposed, aes(change_cm, fill = rule)) +
   geom_histogram(binwidth = 1, boundary = 0) +
+  scale_fill_manual(values = rule_colours, drop = FALSE) +
   theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom", legend.direction = "vertical") +
   labs(x = "Projected change in the 10-year surge (cm, decreases set to 0)",
-       y = "Exposed supplies", fill = NULL)
+       y = "Exposed supplies", fill = "Exposed by")
 ```
 
 ```{r}
@@ -214,17 +399,34 @@ model_changes |>
   kable(caption = paste(n_distinct(model_changes$station_idx),
                         "stations matched to exposed supplies"))
 
+# The median of the 4 models at each station (the mean of the middle two)
+station_medians <- model_changes |>
+  group_by(station_idx) |>
+  summarize(median_cm = median(change_cm), max_cm = max(change_cm))
+
 ggplot(model_changes, aes(reorder(factor(station_idx), change_cm, FUN = max), change_cm)) +
   geom_line(aes(group = station_idx), colour = "grey80") +
+  geom_hline(yintercept = 0, linetype = 2) +
+  geom_errorbar(data = station_medians,
+                aes(x = reorder(factor(station_idx), max_cm), ymin = median_cm, ymax = median_cm,
+                    linetype = "median of the 4 models"),
+                inherit.aes = FALSE, width = 0.8, colour = "black", linewidth = 0.6) +
   geom_point(aes(colour = model, shape = rank_in_station == 2), size = 2) +
   scale_shape_manual(values = c(`TRUE` = 17, `FALSE` = 1),
                      labels = c(`TRUE` = "taken (2nd highest)", `FALSE` = "not taken")) +
-  geom_hline(yintercept = 0, linetype = 2) +
+  scale_linetype_manual(values = c(`median of the 4 models` = "solid")) +
   theme_minimal(base_size = 11) +
   theme(axis.text.x = element_blank()) +
-  labs(x = "Station (sorted by its highest model)", y = "Change in the 10-year surge (cm)",
-       colour = NULL, shape = NULL)
+  labs(title = "Each model's change in the 10-year surge, and the one the indicator takes",
+       subtitle = paste(n_distinct(model_changes$station_idx),
+                        "stations matched to exposed supplies; the black dash is each station's median"),
+       x = "Station (sorted by its highest model)", y = "Change in the 10-year surge (cm)",
+       colour = NULL, shape = NULL, linetype = NULL)
 ```
+
+The taken value sits above the station's median everywhere it isn't tied with it,
+since the 75th percentile of 4 is the second highest and the median is the mean
+of the middle two.
 
 # 3. Compared with the old method
 
@@ -245,9 +447,6 @@ old_station <- stations |>
   slice_max(pct, n = 1, with_ties = FALSE) |>
   ungroup() |>
   select(station_idx, old_change_m = change_m)
-
-coast_geometry <- read_csv(coast_geometry_path, show_col_types = FALSE) |>
-  distinct(wsd_source_id, park_unit, park_name, .keep_all = TRUE)
 
 coastal_sf <- water_supplies |>
   distinct(wsd_source_id, park_unit, park_name, .keep_all = TRUE) |>
@@ -271,13 +470,6 @@ compare <- surge |>
   left_join(old, by = c("wsd_source_id", "park_unit", "park_name")) |>
   mutate(old_scored = !is.na(old_cm), new_scored = !is.na(raw_surge_change_m))
 
-compare |>
-  count(`Old method` = if_else(old_scored, "scored", "NA"),
-        `New method` = if_else(new_scored, "scored", "NA")) |>
-  kable(caption = "Which supplies get a value")
-```
-
-```{r}
 both <- compare |> filter(old_scored, new_scored)
 
 tibble(
@@ -304,6 +496,42 @@ ggplot(both, aes(old_cm, change_cm, colour = region)) +
        title = "Supplies scored by both methods")
 ```
 
+## Rank change
+
+Each supply scored by both methods, ranked within those `r nrow(both)` supplies
+(1 = the largest change; ties share the higher rank). A line that rises from
+left to right is a supply the new method ranks higher.
+
+```{r, fig.height = 8}
+ranks <- both |>
+  mutate(old_rank = rank(-old_cm, ties.method = "min"),
+         new_rank = rank(-change_cm, ties.method = "min"),
+         rank_change = old_rank - new_rank)
+
+rank_long <- ranks |>
+  select(wsd_source_id, rank_change, `Old method` = old_rank, `New method` = new_rank) |>
+  pivot_longer(c(`Old method`, `New method`), names_to = "method", values_to = "rank") |>
+  mutate(method = factor(method, levels = c("Old method", "New method")))
+
+move_limit <- max(abs(ranks$rank_change))
+
+ggplot(rank_long, aes(method, rank, group = wsd_source_id, colour = rank_change)) +
+  geom_line(alpha = 0.8) +
+  geom_point(size = 1.2) +
+  geom_text_repel(data = filter(rank_long, method == "New method",
+                                wsd_source_id %in% slice_max(ranks, abs(rank_change), n = 8, with_ties = FALSE)$wsd_source_id),
+                  aes(label = wsd_source_id), nudge_x = 0.25, direction = "y",
+                  hjust = 0, size = 3, segment.colour = "grey70") +
+  scale_y_reverse(breaks = c(1, seq(20, nrow(ranks), by = 20))) +
+  scale_colour_gradient2(low = "#b2182b", mid = "grey75", high = "#2166ac",
+                         limits = c(-move_limit, move_limit),
+                         name = "Places moved\n(+ = ranked higher)") +
+  theme_minimal(base_size = 12) +
+  labs(title = "Rank among supplies scored by both methods",
+       subtitle = "The 8 largest moves are labelled",
+       x = NULL, y = "Rank (1 = largest change)")
+```
+
 Where CMCC-CM2-VHR4 is the highest model, the second highest of 4 is the highest
 of the other 3, which is the model the old method usually took. So among
 supplies scored by both, the values change mostly through the weight being
@@ -311,22 +539,47 @@ removed, and the larger change is who gets scored at all.
 
 # 4. Map
 
+Every layer in this notebook. Turn layers on and off in the box at the top
+right; the old method and the rank change start hidden.
+
+- **The three rules** (section 1).
+- **Change (new method):** every supply, grey where not exposed (section 1).
+- **Change (old method):** every supply the old method scored, on its own
+  colour scale, which runs below 0 because decreases stayed negative.
+- **Rank change:** supplies scored by both, coloured by how many places they
+  moved (section 3).
+
 ```{r}
-map_data <- surge |>
-  filter(surge_exposed | wsd_source_id %in% old$wsd_source_id[!is.na(old$old_cm)]) |>
-  mutate(status = if_else(surge_exposed, "Exposed", "Scored before, not exposed now"))
+old_map <- compare |> filter(old_scored)
+old_pal <- colorNumeric(change_ramp, domain = range(old_map$old_cm))
 
-value_pal <- colorNumeric("YlOrRd", map_data$change_cm, na.color = "grey60")
 
-leaflet(map_data) |>
-  addProviderTiles(providers$CartoDB.Positron) |>
-  addCircleMarkers(
-    lng = ~lon, lat = ~lat, radius = ~if_else(surge_exposed, 6, 3),
-    stroke = FALSE, fillOpacity = 0.8,
-    fillColor = ~value_pal(change_cm),
-    popup = ~paste0("<b>", wsd_source_id, "</b><br>", park_name, "<br>", status,
-                    if_else(surge_exposed, paste0("<br>Change: ", round(change_cm, 1), " cm"), ""))
-  ) |>
-  addLegend(pal = value_pal, values = ~change_cm, title = "Change (cm)",
-            na.label = "Not exposed")
+rank_pal <- colorNumeric(c("#b2182b", "grey85", "#2166ac"),
+                         domain = c(-move_limit, move_limit))
+
+leaflet() |>
+  addProviderTiles(providers$Esri.WorldGrayCanvas) |>
+  add_rule_layers() |>
+  add_change_points() |>
+  addCircleMarkers(data = old_map, lng = ~lon, lat = ~lat, group = "Change (old method)",
+                   radius = 5, color = "white", weight = 0.5, fillOpacity = 0.9,
+                   fillColor = ~old_pal(old_cm),
+                   popup = ~paste0("<b>", wsd_source_id, "</b><br>", park_name,
+                                   "<br>Old method: ", round(old_cm, 1), " cm",
+                                   "<br>New method: ",
+                                   if_else(new_scored, paste(round(change_cm, 1), "cm"),
+                                           "NA (not exposed)"))) |>
+  addLegend(position = "bottomright", pal = old_pal, values = old_map$old_cm,
+            title = "Old method<br>(cm, weighted)", group = "Change (old method)") |>
+  addCircleMarkers(data = ranks, lng = ~lon, lat = ~lat, group = "Rank change",
+                   radius = 6, color = "black", weight = 0.5, fillOpacity = 0.9,
+                   fillColor = ~rank_pal(rank_change),
+                   popup = ~paste0("<b>", wsd_source_id, "</b><br>", park_name,
+                                   "<br>Old rank: ", old_rank, ", new rank: ", new_rank)) |>
+  addLegend(position = "bottomright", pal = rank_pal, values = c(-move_limit, move_limit),
+            title = "Places moved<br>(+ = ranked higher)", group = "Rank change") |>
+  addLayersControl(overlayGroups = c(rule_levels, "Change (new method)",
+                                     "Change (old method)", "Rank change"),
+                   options = layersControlOptions(collapsed = FALSE)) |>
+  hideGroup(c("Change (old method)", "Rank change"))
 ```
