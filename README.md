@@ -35,7 +35,7 @@ Clone this repo next to `nps_wsva_app`. `app_data_prep.Rmd` writes to
 sources the app's `calc_vulnerability_index.R`.
 
 The Rmds read their inputs from the shared WaVA data folder, which is not in
-this repo. Link it into the repo root as `data`:
+this repo. The simplest setup is to link it into the repo root as `data`:
 
 ```bash
 ln -s "/path/to/shared/data" data
@@ -53,10 +53,11 @@ which provides `get_wsd()`, `get_park_system()`, `get_unit_visitation()` and
 `wava_data_path()`. Now run `rapid_data_processing.Rmd` if needed, then
 `rapid_workflow.Rmd` and `app_data_prep.Rmd`.
 
-Default paths in `src/` come from `npswavacore::wava_data_path()`, which looks
-for the data folder in this order: `options(wava.data_dir = ...)`, the
-`WAVA_DATA_DIR` environment variable, then `data` in the working directory.
-Every input and output path is also an argument.
+Every data path in the Rmds, and every default path in `src/`, comes from
+`npswavacore::wava_data_path()`, which looks for the data folder in this order:
+`options(wava.data_dir = ...)`, the `WAVA_DATA_DIR` environment variable, then
+`data` in the working directory. So instead of the link, you can set one of the
+first two. Every input and output path is also an argument.
 
 The NPS basemap functions in `src/get_nps_basemap.R`, used by
 `Explore/explore_nearby_use_versions.Rmd`, read NPS's public Park Tiles token from

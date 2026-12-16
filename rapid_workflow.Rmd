@@ -14,7 +14,7 @@ Read in park system
 ```{r}
 parks <- get_park_system()
 # read in pre-saved park file
-# parks <- st_read("data/rapid/inputs/park_boundaries_2025-08-14.gpkg")
+# parks <- st_read(npswavacore::wava_data_path("rapid", "inputs", "park_boundaries_2025-08-14.gpkg"))
 ```
 
 Read in water supply database for filtered parks
@@ -70,9 +70,9 @@ Increase in likelihood of fires
 
 ```{r}
 # read in files
-pyromes <- st_read("data/rapid/inputs/pyromes.gpkg")
+pyromes <- st_read(npswavacore::wava_data_path("rapid", "inputs", "pyromes.gpkg"))
 
-fire_prob_data <- read_csv("data/rapid/inputs/fire_probability_change.csv")
+fire_prob_data <- read_csv(npswavacore::wava_data_path("rapid", "inputs", "fire_probability_change.csv"))
 
 # Calculate indicator
 fire_exp <- calc_fire_exposure(
@@ -80,7 +80,7 @@ fire_exp <- calc_fire_exposure(
   fire_prob_data = fire_prob_data,
   pyrome_data = pyromes,
   save = TRUE,
-  output_dir = "data/rapid/outputs/"
+  output_dir = npswavacore::wava_data_path("rapid", "outputs")
 )
 
 # BENCHMARK 
@@ -97,13 +97,13 @@ fire_exp <- calc_fire_exposure(
 
 ```{r}
 runoff_exp <- calc_runoff_exposure(water_supplies = water_supplies,
-                                   runoff_data = "data/rapid/inputs/loca2_runoff_water_supplies/",
+                                   runoff_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_runoff_water_supplies"),
                                    hindcast = TRUE,
                                    historical = c(1980, 2010),
                                    future = c(2035, 2065),
                                    water_year = TRUE,
                                    save = TRUE,
-                                   output_dir = "data/rapid/outputs/",
+                                   output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                    verbose = TRUE)
 
 # 7 minutes for 1412 water sources when hindcast = TRUE
@@ -112,13 +112,13 @@ runoff_exp <- calc_runoff_exposure(water_supplies = water_supplies,
 
 ```{r}
 runoff_time_exp <- calc_runoff_timing_exposure(water_supplies,
-                                               runoff_data = "data/rapid/inputs/loca2_runoff_water_supplies/",
+                                               runoff_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_runoff_water_supplies"),
                                                hindcast = TRUE,
                                                historical = c(1980, 2010),
                                                future = c(2035, 2065),
                                                water_year = TRUE,
                                                save = TRUE,
-                                               output_dir = "data/rapid/outputs/",
+                                               output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                                verbose = TRUE)
 ```
 
@@ -126,13 +126,13 @@ runoff_time_exp <- calc_runoff_timing_exposure(water_supplies,
 
 ```{r}
 precip_exp <- calc_precip_exposure(water_supplies = water_supplies,
-                                   precip_data = "data/rapid/inputs/loca2_precipitation_water_supplies/",
+                                   precip_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_precipitation_water_supplies"),
                                    hindcast = TRUE,
                                    historical = c(1980, 2010),
                                    future = c(2035, 2065),
                                    water_year = TRUE,
                                    save = TRUE,
-                                   output_dir = "data/rapid/outputs/",
+                                   output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                    verbose = TRUE)
 
 # 7 minutes for 1412 water sources when hindcast = TRUE
@@ -141,13 +141,13 @@ precip_exp <- calc_precip_exposure(water_supplies = water_supplies,
 
 ```{r}
 precip_time_exp <- calc_precip_timing_exposure(water_supplies,
-                                               precip_data = "data/rapid/inputs/loca2_precipitation_water_supplies/",
+                                               precip_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_precipitation_water_supplies"),
                                                hindcast = TRUE,
                                                historical = c(1980, 2010),
                                                future = c(2035, 2065),
                                                water_year = TRUE,
                                                save = TRUE,
-                                               output_dir = "data/rapid/outputs/",
+                                               output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                                verbose = TRUE)
 ```
 
@@ -155,13 +155,13 @@ precip_time_exp <- calc_precip_timing_exposure(water_supplies,
 
 ```{r}
 swe_exp <- calc_swe_exposure(water_supplies = water_supplies,
-                             swe_data = "data/rapid/inputs/loca2_swe_water_supplies/",
+                             swe_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_swe_water_supplies"),
                              hindcast = TRUE,
                              historical = c(1980, 2010),
                              future = c(2035, 2065),
                              water_year = TRUE,
                              save = TRUE,
-                             output_dir = "data/rapid/outputs/",
+                             output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                              verbose = TRUE)
 
 # 9.5 minutes for 1148 water sources when hindcast = TRUE
@@ -184,11 +184,11 @@ chosen so the result is not biased toward one flood mechanism. Two are pluvial
 
 ```{r}
 flood_exp <- calc_flood_exposure(water_supplies = water_supplies,
-                                 flood_data = "data/rapid/inputs/loca_cmip6_precip_periods_water_supplies/",
+                                 flood_data = npswavacore::wava_data_path("rapid", "inputs", "loca_cmip6_precip_periods_water_supplies"),
                                  historical = c(1980, 2010),
                                  future = c(2035, 2065),
                                  save = TRUE,
-                                 output_dir = "data/rapid/outputs/",
+                                 output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                  verbose = TRUE)
 ```
 
@@ -198,14 +198,14 @@ flood_exp <- calc_flood_exposure(water_supplies = water_supplies,
 
 ```{r}
 drought_exp <- calc_drought_exposure(water_supplies,
-                                     drought_data = "data/rapid/inputs/loca2_drought_monthly_1980-2010_2035-2065_hindcast-TRUE.parquet",
+                                     drought_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_drought_monthly_1980-2010_2035-2065_hindcast-TRUE.parquet"),
                                      spei_scale = 12,
                                      spei_inf_cap = 3,
                                      historical = c(1980, 2010),
                                      future = c(2035, 2065),
                                      water_year = TRUE,
                                      save = TRUE,
-                                     output_dir = "data/rapid/outputs",
+                                     output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                      verbose = TRUE)
 
 # took 29 mins
@@ -222,13 +222,13 @@ The rest get `NA`. The national map must first be converted by
 
 ```{r}
 storm_surge_exp <- calc_storm_surge_exposure(water_supplies = water_supplies,
-                                             storm_surge_stations = here("data", "rapid", "inputs", "storm_surge","storm_surge_RP10_muis_2023.gpkg"),
-                                             slosh_cat3 = here("data", "rapid", "inputs", "storm_surge", "slosh", "us_Category3_MOM_Inundation_HIGH.tif"),
-                                             slosh_socal_cat2 = here("data", "all", "coast_comp_data", "NHC National Storm Surge Risk Maps",
+                                             storm_surge_stations = npswavacore::wava_data_path("rapid", "inputs", "storm_surge","storm_surge_RP10_muis_2023.gpkg"),
+                                             slosh_cat3 = npswavacore::wava_data_path("rapid", "inputs", "storm_surge", "slosh", "us_Category3_MOM_Inundation_HIGH.tif"),
+                                             slosh_socal_cat2 = npswavacore::wava_data_path("all", "coast_comp_data", "NHC National Storm Surge Risk Maps",
                                                                      "Southern_California_SLOSH_MOM_Inundation_v3", "scp_Category2_MOM_Inundation_HIGH.tif"),
-                                             coast_geometry = here("data", "rapid", "inputs", "coast_comp", "coastal_site_geometry.csv"),
+                                             coast_geometry = npswavacore::wava_data_path("rapid", "inputs", "coast_comp", "coastal_site_geometry.csv"),
                                              save = TRUE,
-                                             output_dir = here("data", "rapid", "outputs"),
+                                             output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                              verbose = TRUE)
 ```
 
@@ -236,7 +236,7 @@ storm_surge_exp <- calc_storm_surge_exposure(water_supplies = water_supplies,
 
 ```{r}
 # Read buffered (4 km) water supply scenarios, filter to valid inundation files
-ws_slr_scenarios <- sf::st_read(here("data", "rapid", "inputs", "coast_comp",
+ws_slr_scenarios <- sf::st_read(npswavacore::wava_data_path("rapid", "inputs", "coast_comp",
                                      "buff_ws_inun_regions.gpkg")) |>
   filter(!is.na(proj_file))
 
@@ -252,10 +252,10 @@ ws_all <- ws_slr_scenarios |>
 
 slr_inundation_exp <- calc_inundation_exposure(
   ws_scenarios               = ws_all,
-  inundation_raster_data_dir = here("data", "rapid", "inputs", "coast_comp",
+  inundation_raster_data_dir = npswavacore::wava_data_path("rapid", "inputs", "coast_comp",
                                     "Extent_Rasters"),
   save       = TRUE,
-  output_dir = here("data", "rapid", "outputs"),
+  output_dir = npswavacore::wava_data_path("rapid", "outputs"),
   verbose    = TRUE
 )
 
@@ -267,10 +267,10 @@ slr_inundation_exp <- calc_inundation_exposure(
 ```{r}
 swi_exp <- calc_swi_exposure(
   water_supplies  = water_supplies,
-  swi_pts         = here("data", "rapid", "inputs", "swi", "swi_points.gpkg"),
-  coast_distances = here("data", "rapid", "inputs", "coast_comp", "coastal_site_geometry.csv"),
+  swi_pts         = npswavacore::wava_data_path("rapid", "inputs", "swi", "swi_points.gpkg"),
+  coast_distances = npswavacore::wava_data_path("rapid", "inputs", "coast_comp", "coastal_site_geometry.csv"),
   save            = TRUE,
-  output_dir      = here("data", "rapid", "outputs"),
+  output_dir      = npswavacore::wava_data_path("rapid", "outputs"),
   verbose         = TRUE
 )
 ```
@@ -280,15 +280,15 @@ swi_exp <- calc_swi_exposure(
 Data currently from USFS compilation of all USGS data use data by county:
 ```{r}
 nearby_use_exposure_old <- calc_nearby_use_exposure_old(water_supplies,
-                                                        observed_use = fread("data/all/RPAWaterDemand/1_BaseData/Trash 2022/usgswithdrawals.csv"),
-                                                        future_use = fread("data/all/RPAWaterDemand/2_Demand_Results/cons_and_withdrawal.csv"),
+                                                        observed_use = fread(npswavacore::wava_data_path("all", "RPAWaterDemand", "1_BaseData", "Trash 2022", "usgswithdrawals.csv")),
+                                                        future_use = fread(npswavacore::wava_data_path("all", "RPAWaterDemand", "2_Demand_Results", "cons_and_withdrawal.csv")),
                                                         save = TRUE,
-                                                        output_dir = "data/rapid/outputs/")
+                                                        output_dir = npswavacore::wava_data_path("rapid", "outputs"))
 
 nearby_use_exposure <- calc_nearby_use_exposure(water_supplies,
                                                 verbose = TRUE,
                                                 save = TRUE,
-                                                output_dir = "data/rapid/outputs/")
+                                                output_dir = npswavacore::wava_data_path("rapid", "outputs"))
 
 
 
@@ -305,31 +305,31 @@ spell length; absolute change in days is retained as supporting information.
 
 ```{r}
 dry_period_exp <- calc_dry_period_exposure(water_supplies = water_supplies,
-                                           period_data = "data/rapid/inputs/loca_cmip6_precip_periods_water_supplies/",
+                                           period_data = npswavacore::wava_data_path("rapid", "inputs", "loca_cmip6_precip_periods_water_supplies"),
                                            historical = c(1980, 2010),
                                            future = c(2035, 2065),
                                            save = TRUE,
-                                           output_dir = "data/rapid/outputs/",
+                                           output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                            verbose = TRUE)
 
 wet_period_exp <- calc_wet_period_exposure(water_supplies = water_supplies,
-                                           period_data = "data/rapid/inputs/loca_cmip6_precip_periods_water_supplies/",
+                                           period_data = npswavacore::wava_data_path("rapid", "inputs", "loca_cmip6_precip_periods_water_supplies"),
                                            historical = c(1980, 2010),
                                            future = c(2035, 2065),
                                            save = TRUE,
-                                           output_dir = "data/rapid/outputs/",
+                                           output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                            verbose = TRUE)
 ```
 
 ```{r}
 temp_exp <- calc_temp_exposure(water_supplies,
-                               temp_data = "data/rapid/inputs/loca2_temperature_water_supplies/",
+                               temp_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_temperature_water_supplies"),
                                hindcast = TRUE,
                                historical = c(1980, 2010),
                                future = c(2035, 2065),
                                water_year = TRUE,
                                save = TRUE,
-                               output_dir = "data/rapid/outputs/",
+                               output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                verbose = TRUE)
 ```
 
@@ -350,11 +350,11 @@ under 2 historical summer days shows over +1,000%).
 
 ```{r}
 temp_threshold_exp <- calc_temp_threshold_exposure(water_supplies = water_supplies,
-                                                   temp_threshold_data = "data/rapid/inputs/loca_cmip6_temp_threshold_water_supplies/",
+                                                   temp_threshold_data = npswavacore::wava_data_path("rapid", "inputs", "loca_cmip6_temp_threshold_water_supplies"),
                                                    historical = c(1980, 2010),
                                                    future = c(2035, 2065),
                                                    save = TRUE,
-                                                   output_dir = "data/rapid/outputs/",
+                                                   output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                                    verbose = TRUE)
 ```
 
@@ -370,14 +370,14 @@ Options to choose :
 ```{r}
 waterrights_exp <- calc_waterrights_exposure(
   water_supplies,
-  stress_data = here("data",
+  stress_data = npswavacore::wava_data_path(
                      "rapid",
                      "inputs",
                      "WaterRightsIndicator",
                      "waterrights_stress_long.csv"),
   period = "2050",    #Options - "2030", "2050", or "2080"
   save = TRUE,
-  output_dir = "data/rapid/outputs/",
+  output_dir = npswavacore::wava_data_path("rapid", "outputs"),
   verbose = TRUE)
 ```
 
@@ -392,10 +392,10 @@ Wildfire hazard potential
 ```{r}
 # Calculate indicator
 fire_sen <- calc_fire_sensitivity(water_supplies = water_supplies_buffer,
-                                  whp_raster = "data/all/usfs_fire/whp2023_GeoTIF/whp2023_cls_conus.tif",
+                                  whp_raster = npswavacore::wava_data_path("all", "usfs_fire", "whp2023_GeoTIF", "whp2023_cls_conus.tif"),
                                   whp_type = "cat",
                                   save = TRUE,
-                                  output_dir = "data/rapid/outputs/"
+                                  output_dir = npswavacore::wava_data_path("rapid", "outputs")
 )
 
 # BENCHMARKING (continuous method)
@@ -414,7 +414,7 @@ flood_sen <- calc_flood_risk(
   water_supplies,
   dist = 4000,
   save = TRUE,
-  output_dir = "data/rapid/outputs/"
+  output_dir = npswavacore::wava_data_path("rapid", "outputs")
 )
 # took 2.83 hours for 1411 water supplies
 ```
@@ -427,11 +427,11 @@ Historical LOCA runoff data goes up to 2010:
 
 ```{r}
 runoff_sen <- calc_runoff_sensitivity(water_supplies,
-                                      runoff_data = "data/rapid/inputs/loca2_runoff_water_supplies/",
+                                      runoff_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_runoff_water_supplies"),
                                       historical = c(1980, 2010), 
                                       water_year = TRUE,
                                       save = TRUE,
-                                      output_dir = "data/rapid/outputs/",
+                                      output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                       verbose = TRUE) |>
   # additional metadata, don't necessarily need but interesting to review as we finalize indicator
   select(-c(n_years, trend_direction, mk_significant))
@@ -443,11 +443,11 @@ Historical LOCA precip data goes up to 2018:
 
 ```{r}
 precip_sen <- calc_precip_sensitivity(water_supplies,
-                                      precip_data = "data/rapid/inputs/loca2_precipitation_water_supplies/",
+                                      precip_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_precipitation_water_supplies"),
                                       historical = c(1980, 2010),
                                       water_year = TRUE,
                                       save = TRUE,
-                                      output_dir = "data/rapid/outputs/",
+                                      output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                       verbose = TRUE) |>
   # additional metadata, don't necessarily need but interesting to review as we finalize indicator
   select(-c(n_years, trend_direction, mk_significant))
@@ -459,11 +459,11 @@ Historical LOCA SWE data goes up to 2010:
 
 ```{r}
 swe_sen <- calc_swe_sensitivity(water_supplies,
-                                swe_data = "data/rapid/inputs/loca2_swe_water_supplies/",
+                                swe_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_swe_water_supplies"),
                                 historical = c(1980, 2010),
                                 water_year = TRUE,
                                 save = TRUE,
-                                output_dir = "data/rapid/outputs/",
+                                output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                 verbose = TRUE) |>
   # additional metadata, don't necessarily need but interesting to review as we finalize indicator
   select(-c(n_years, trend_direction, mk_significant))
@@ -472,15 +472,15 @@ swe_sen <- calc_swe_sensitivity(water_supplies,
 ## Drought as SPEI
 ```{r}
 calc_drought_sensitivity(water_supplies,
-                         precip_data = "data/rapid/inputs/loca2_precipitation_water_supplies/",
-                         pet_data = "data/rapid/inputs/loca2_pet_water_supplies/",
+                         precip_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_precipitation_water_supplies"),
+                         pet_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_pet_water_supplies"),
                          spei_scale = 12,
                          spei_inf_cap = 3,
                          drought_threshold = -1,
                          historical = c(1980, 2010),
                          water_year = TRUE,
                          save = TRUE,
-                         output_dir = "data/rapid/outputs/",
+                         output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                          verbose = TRUE)
 ```
 
@@ -488,11 +488,11 @@ calc_drought_sensitivity(water_supplies,
 
 ```{r}
 temp_sen <- calc_temp_sensitivity(water_supplies,
-                                  temp_data = "data/rapid/inputs/loca2_temperature_water_supplies/",
+                                  temp_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_temperature_water_supplies"),
                                   historical = c(1980, 2010),
                                   water_year = TRUE,
                                   save = TRUE,
-                                  output_dir = "data/rapid/outputs/",
+                                  output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                   verbose = TRUE)
 ```
 
@@ -503,9 +503,9 @@ Scores treatment capacity from the WSD `treatment_system_type` (0 = untreated or
 
 ```{r}
 treatment_sen <- calc_treatment_capacity_sensitivity(water_supplies = water_supplies,
-                                                     coast_geometry = here("data", "rapid", "inputs", "coast_comp", "coastal_site_geometry.csv"),
+                                                     coast_geometry = npswavacore::wava_data_path("rapid", "inputs", "coast_comp", "coastal_site_geometry.csv"),
                                                      save = TRUE,
-                                                     output_dir = "data/rapid/outputs/",
+                                                     output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                                      verbose = TRUE)
 ```
 
@@ -520,17 +520,17 @@ are retained as supporting information.
 
 ```{r}
 dry_period_sen <- calc_dry_period_sensitivity(water_supplies = water_supplies,
-                                              period_data = "data/rapid/inputs/loca_cmip6_precip_periods_water_supplies/",
+                                              period_data = npswavacore::wava_data_path("rapid", "inputs", "loca_cmip6_precip_periods_water_supplies"),
                                               historical = c(1980, 2010),
                                               save = TRUE,
-                                              output_dir = "data/rapid/outputs/",
+                                              output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                               verbose = TRUE)
 
 wet_period_sen <- calc_wet_period_sensitivity(water_supplies = water_supplies,
-                                              period_data = "data/rapid/inputs/loca_cmip6_precip_periods_water_supplies/",
+                                              period_data = npswavacore::wava_data_path("rapid", "inputs", "loca_cmip6_precip_periods_water_supplies"),
                                               historical = c(1980, 2010),
                                               save = TRUE,
-                                              output_dir = "data/rapid/outputs/",
+                                              output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                               verbose = TRUE)
 ```
 
@@ -541,9 +541,9 @@ Data currently from USFS compilation of all USGS data use data by county:
 
 ```{r}
 nearby_use_sen_old <- calc_nearby_use_sensitivity_old(water_supplies,
-                                                      observed_use = fread("data/all/RPAWaterDemand/1_BaseData/Trash 2022/usgswithdrawals.csv"),
+                                                      observed_use = fread(npswavacore::wava_data_path("all", "RPAWaterDemand", "1_BaseData", "Trash 2022", "usgswithdrawals.csv")),
                                                       save = TRUE,
-                                                      output_dir = "data/rapid/outputs/",
+                                                      output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                                       verbose = TRUE) |>
   # additional metadata exists, don't necessarily need but some are interesting to review as we finalize indicator
   select(wsd_source_id, park_unit,
@@ -553,14 +553,14 @@ nearby_use_sen_old <- calc_nearby_use_sensitivity_old(water_supplies,
 
 nearby_use_sen <- calc_nearby_use_sensitivity(water_supplies,
                                               save = TRUE,
-                                              output_dir = "data/rapid/outputs/",
+                                              output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                               verbose = TRUE)
 
 # Historical HUC8 water-stress sensitivity
 wta_sen <- calc_wta_sensitivity(water_supplies,
                                 huc_level = 8L,
                                 save = TRUE,
-                                output_dir = "data/rapid/outputs/",
+                                output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                 verbose = TRUE)
 
 ```
@@ -572,7 +572,7 @@ visitation_sen <- calc_visitation_sensitivity(water_supplies,
                                               start_year = 1980,
                                               end_year = 2025,
                                               save = TRUE,
-                                              output_dir = "data/rapid/outputs/",
+                                              output_dir = npswavacore::wava_data_path("rapid", "outputs"),
                                               verbose = TRUE) |>
   # additional metadata exists, don't necessarily need but some are interesting to review as we finalize indicator
   select(wsd_source_id, park_unit,
@@ -589,13 +589,13 @@ Water Rights sensitivity ......
 ```{r}
 waterrights_sen <- calc_waterrights_sensitivity(
   water_supplies,
-  stress_data = here("data",
+  stress_data = npswavacore::wava_data_path(
                      "rapid",
                      "inputs",
                      "WaterRightsIndicator",
                      "waterrights_stress_long.csv"),
   save = TRUE,
-  output_dir = "data/rapid/outputs/",
+  output_dir = npswavacore::wava_data_path("rapid", "outputs"),
   verbose = TRUE)
 ```
 
@@ -609,7 +609,7 @@ Not a scored indicator: describes each water supply's service reach (Wide, Moder
 ```{r}
 service_reach <- calc_service_reach(water_supplies = water_supplies,
                                     save = TRUE,
-                                    output_dir = "data/rapid/outputs/")
+                                    output_dir = npswavacore::wava_data_path("rapid", "outputs"))
 ```
 
 
@@ -624,8 +624,8 @@ hardcoded to a depth of 0.
 
 ```{r}
 indicator_weights <- calc_indicator_weights(water_supplies   = water_supplies,
-                                            groundwater_data = "data/rapid/inputs/groundwater_depth/wtd_all_sites.csv",
+                                            groundwater_data = npswavacore::wava_data_path("rapid", "inputs", "groundwater_depth", "wtd_all_sites.csv"),
                                             save             = TRUE,
-                                            output_dir       = "data/rapid/outputs/",
+                                            output_dir       = npswavacore::wava_data_path("rapid", "outputs"),
                                             verbose          = TRUE)
 ```
