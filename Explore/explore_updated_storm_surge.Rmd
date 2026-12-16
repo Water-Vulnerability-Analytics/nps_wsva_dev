@@ -36,10 +36,12 @@ Surge Risk Maps (SLOSH):
 | Southern California (its own map, Category 1 and 2 only) | a Category 2 cell within 100 m is wet |
 | Rest of the Pacific (no map) | the supply is at or below 5 m and within 5 km of the shoreline |
 
-The maps already account for ground elevation and for whether water can reach a
+The maps SLOSH already account for ground elevation and for whether water can reach a
 place, which a distance and elevation weight can't. The Category 3 storm is the
 design storm of the NPS Coastal Hazards protocol (Peek et al. 2022). There's no
-distance limit: the map alone decides.
+distance limit and no weighting by the distance to coast. If a site falls inside 
+of any of these boundaries they are assigned the value from the storm surge station
+they are nearest to without any weighting. 
 
 **2. How much will the 10-year surge change there?** The change from 1985–2014 to
 2021–2050 (SSP5-8.5) at the nearest Muis et al. (2023) station, in metres:
@@ -47,15 +49,20 @@ distance limit: the map alone decides.
 - the **75th percentile of the 4 models**, taken as the second-highest model's
   change. It is a high-end value that the single highest model never sets, so
   CMCC-CM2-VHR4, which runs high, stays in without driving the result;
-- **no distance or elevation weight**: the map test has already decided whether
-  surge reaches the supply;
+- **no distance or elevation weight**: the map test decides whether
+  surge can reach the supply;
 - a **decrease is set to 0**: the supply is exposed, but no worsening is
-  projected.
+  projected. This is done so that sites with no or decreasing changes to storm
+  surge are assigned no risk. Previously, with min-max normalization, 0 change
+  in storm surge would assign 0.3 relative risk. Anything less than 0 storm surge
+  would still be assigned some positive risk. Now any site that gets assigned
+  storm surge change equal to or less than 0 gets assigned no risk. 
 
 Supplies that aren't exposed get `NA`: "not exposed" is not the same as "exposed,
-with no projected worsening".
+with no projected worsening". Unless I've missed a change with how we deal with `NA's` 
+across indicators, this should be how `NA's` are handled across the other indicators.
 
-**What it doesn't measure.** The change in the ~10-year surge level only. Not
+**What it doesn't measure.** This dataset is the change in the ~10-year surge level only. Not
 sea-level rise, waves, or flood depth: no product yet routes the Muis surge onto
 land. The 30-year model runs under-sample hurricanes, so hurricane surge is
 under-represented, most on the Gulf and southern Atlantic coasts. The projected
@@ -272,26 +279,33 @@ add_rule_layers <- function(map) {
 change_pal <- colorNumeric(change_ramp, domain = range(surge$change_cm, na.rm = TRUE),
                            na.color = "grey")
 
-supply_popup <- function(d) {
+# The score is norm_surge_change_m, the 0-1 value the app gives nationally
+# (the change divided by the largest change, since the smallest is 0)
+supply_popup <- function(d, show_score = FALSE) {
   paste0("<b>", d$wsd_source_id, "</b><br>", d$park_name,
          "<br>Rule: ", d$rule,
          "<br>Exposed: ", if_else(d$surge_exposed, "yes", "no"),
          if_else(d$surge_exposed,
                  paste0("<br>Change: ", round(d$change_cm, 1), " cm"), ""),
+         if (show_score) {
+           if_else(d$surge_exposed,
+                   paste0("<br>Score (0-1): ", sprintf("%.2f", d$norm_surge_change_m)),
+                   "<br>Score: NA (not exposed)")
+         } else "",
          if_else(!is.na(d$coast_dist_m),
                  paste0("<br>Shoreline: ", round(d$coast_dist_m / 1000, 1), " km, ",
                         round(d$coast_elev_m, 1), " m elevation"), ""))
 }
 
 # All supplies: grey where not exposed, coloured by the change where exposed
-add_change_points <- function(map, group = "Change (new method)") {
+add_change_points <- function(map, group = "Change (new method)", show_score = FALSE) {
   d <- arrange(surge, surge_exposed)
   map |>
     addCircleMarkers(data = d, lng = ~lon, lat = ~lat, group = group,
                      radius = ~if_else(surge_exposed, 6, 3),
                      color = "white", weight = 0.5, fillOpacity = 0.9,
                      fillColor = ~change_pal(change_cm),
-                     popup = supply_popup(d)) |>
+                     popup = supply_popup(d, show_score)) |>
     addLegend(position = "bottomright", pal = change_pal,
               values = surge$change_cm[!is.na(surge$change_cm)],
               title = "Change in the<br>10-year surge (cm)", group = group) |>
@@ -487,20 +501,29 @@ cat("Supplies scored by both:", nrow(both),
     round(cor(both$old_cm, both$change_cm, method = "spearman"), 2), "\n")
 ```
 
+Hover over or click a point to see which supply it is, then find it on the map
+in section 4.
+
 ```{r, fig.height = 5}
-ggplot(both, aes(old_cm, change_cm, colour = region)) +
+both_plot <- ggplot(both, aes(old_cm, change_cm, colour = region,
+                              text = paste0("<b>", wsd_source_id, "</b><br>", park_name,
+                                            "<br>Old method: ", round(old_cm, 1), " cm",
+                                            "<br>New method: ", round(change_cm, 1), " cm"))) +
   geom_abline(linetype = 2, colour = "grey60") +
   geom_point(alpha = 0.7) +
   theme_minimal(base_size = 12) +
   labs(x = "Old method (cm, weighted)", y = "New method (cm)", colour = NULL,
        title = "Supplies scored by both methods")
+
+ggplotly(both_plot, tooltip = "text")
 ```
 
 ## Rank change
 
 Each supply scored by both methods, ranked within those `r nrow(both)` supplies
 (1 = the largest change; ties share the higher rank). A line that rises from
-left to right is a supply the new method ranks higher.
+left to right is a supply the new method ranks higher. Hover over or click a
+point to see which supply it is.
 
 ```{r, fig.height = 8}
 ranks <- both |>
@@ -515,21 +538,26 @@ rank_long <- ranks |>
 
 move_limit <- max(abs(ranks$rank_change))
 
-ggplot(rank_long, aes(method, rank, group = wsd_source_id, colour = rank_change)) +
+rank_long <- rank_long |>
+  left_join(select(ranks, wsd_source_id, park_name, old_rank, new_rank, old_cm, change_cm),
+            by = "wsd_source_id") |>
+  mutate(hover = paste0("<b>", wsd_source_id, "</b><br>", park_name,
+                        "<br>Old rank: ", old_rank, " (", round(old_cm, 1), " cm)",
+                        "<br>New rank: ", new_rank, " (", round(change_cm, 1), " cm)",
+                        "<br>Places moved: ", rank_change))
+
+rank_plot <- ggplot(rank_long, aes(method, rank, group = wsd_source_id, colour = rank_change)) +
   geom_line(alpha = 0.8) +
-  geom_point(size = 1.2) +
-  geom_text_repel(data = filter(rank_long, method == "New method",
-                                wsd_source_id %in% slice_max(ranks, abs(rank_change), n = 8, with_ties = FALSE)$wsd_source_id),
-                  aes(label = wsd_source_id), nudge_x = 0.25, direction = "y",
-                  hjust = 0, size = 3, segment.colour = "grey70") +
+  geom_point(aes(text = hover), size = 1.5) +
   scale_y_reverse(breaks = c(1, seq(20, nrow(ranks), by = 20))) +
   scale_colour_gradient2(low = "#b2182b", mid = "grey75", high = "#2166ac",
                          limits = c(-move_limit, move_limit),
                          name = "Places moved\n(+ = ranked higher)") +
   theme_minimal(base_size = 12) +
   labs(title = "Rank among supplies scored by both methods",
-       subtitle = "The 8 largest moves are labelled",
        x = NULL, y = "Rank (1 = largest change)")
+
+ggplotly(rank_plot, tooltip = "text")
 ```
 
 Where CMCC-CM2-VHR4 is the highest model, the second highest of 4 is the highest
@@ -544,13 +572,19 @@ right; the old method and the rank change start hidden.
 
 - **The three rules** (section 1).
 - **Change (new method):** every supply, grey where not exposed (section 1).
+  The pop-up gives the score each exposed supply is assigned, 0 to 1: its change
+  divided by the largest change, as the app scores it nationally.
 - **Change (old method):** every supply the old method scored, on its own
-  colour scale, which runs below 0 because decreases stayed negative.
+  colour scale, which runs below 0 because decreases stayed negative. The
+  pop-up gives both methods' scores; the old score is its value rescaled from
+  the lowest (0) to the highest (1), as the app scored it.
 - **Rank change:** supplies scored by both, coloured by how many places they
   moved (section 3).
 
 ```{r}
-old_map <- compare |> filter(old_scored)
+old_map <- compare |>
+  filter(old_scored) |>
+  mutate(old_score = scales::rescale(old_cm, to = c(0, 1)))
 old_pal <- colorNumeric(change_ramp, domain = range(old_map$old_cm))
 
 
@@ -560,14 +594,17 @@ rank_pal <- colorNumeric(c("#b2182b", "grey85", "#2166ac"),
 leaflet() |>
   addProviderTiles(providers$Esri.WorldGrayCanvas) |>
   add_rule_layers() |>
-  add_change_points() |>
+  add_change_points(show_score = TRUE) |>
   addCircleMarkers(data = old_map, lng = ~lon, lat = ~lat, group = "Change (old method)",
                    radius = 5, color = "white", weight = 0.5, fillOpacity = 0.9,
                    fillColor = ~old_pal(old_cm),
                    popup = ~paste0("<b>", wsd_source_id, "</b><br>", park_name,
-                                   "<br>Old method: ", round(old_cm, 1), " cm",
+                                   "<br>Old method: ", round(old_cm, 1), " cm, score ",
+                                   sprintf("%.2f", old_score),
                                    "<br>New method: ",
-                                   if_else(new_scored, paste(round(change_cm, 1), "cm"),
+                                   if_else(new_scored,
+                                           paste0(round(change_cm, 1), " cm, score ",
+                                                  sprintf("%.2f", norm_surge_change_m)),
                                            "NA (not exposed)"))) |>
   addLegend(position = "bottomright", pal = old_pal, values = old_map$old_cm,
             title = "Old method<br>(cm, weighted)", group = "Change (old method)") |>
@@ -575,7 +612,8 @@ leaflet() |>
                    radius = 6, color = "black", weight = 0.5, fillOpacity = 0.9,
                    fillColor = ~rank_pal(rank_change),
                    popup = ~paste0("<b>", wsd_source_id, "</b><br>", park_name,
-                                   "<br>Old rank: ", old_rank, ", new rank: ", new_rank)) |>
+                                   "<br>Old rank: ", old_rank, ", new rank: ", new_rank,
+                                   "<br>New score (0-1): ", sprintf("%.2f", norm_surge_change_m))) |>
   addLegend(position = "bottomright", pal = rank_pal, values = c(-move_limit, move_limit),
             title = "Places moved<br>(+ = ranked higher)", group = "Rank change") |>
   addLayersControl(overlayGroups = c(rule_levels, "Change (new method)",
