@@ -36,12 +36,12 @@ Surge Risk Maps (SLOSH):
 | Southern California (its own map, Category 1 and 2 only) | a Category 2 cell within 100 m is wet |
 | Rest of the Pacific (no map) | the supply is at or below 5 m and within 5 km of the shoreline |
 
-The maps SLOSH already account for ground elevation and for whether water can reach a
+The SLOSH maps already account for ground elevation and for whether water can reach a
 place, which a distance and elevation weight can't. The Category 3 storm is the
 design storm of the NPS Coastal Hazards protocol (Peek et al. 2022). There's no
-distance limit and no weighting by the distance to coast. If a site falls inside 
-of any of these boundaries they are assigned the value from the storm surge station
-they are nearest to without any weighting. 
+distance limit and no weighting by the distance to coast. If a site falls inside
+any of these boundaries, it is assigned the value from its nearest storm surge
+station, without any weighting.
 
 **2. How much will the 10-year surge change there?** The change from 1985–2014 to
 2021–2050 (SSP5-8.5) at the nearest Muis et al. (2023) station, in metres:
@@ -53,14 +53,15 @@ they are nearest to without any weighting.
   surge can reach the supply;
 - a **decrease is set to 0**: the supply is exposed, but no worsening is
   projected. This is done so that sites with no or decreasing changes to storm
-  surge are assigned no risk. Previously, with min-max normalization, 0 change
-  in storm surge would assign 0.3 relative risk. Anything less than 0 storm surge
-  would still be assigned some positive risk. Now any site that gets assigned
-  storm surge change equal to or less than 0 gets assigned no risk. 
+  surge are assigned no risk. Previously, decreases stayed negative, so with
+  min-max normalization a supply with no change scored about 0.08 instead of 0,
+  and all but the largest decrease also scored above 0. Now any site that gets
+  assigned storm surge change equal to or less than 0 gets assigned no risk.
 
 Supplies that aren't exposed get `NA`: "not exposed" is not the same as "exposed,
-with no projected worsening". Unless I've missed a change with how we deal with `NA's` 
-across indicators, this should be how `NA's` are handled across the other indicators.
+with no projected worsening". The other coastal exposure indicators also use `NA`
+this way. The distinction is only in the data: the app skips `NA`s when it
+combines indicators, so `NA` and 0 both add nothing to a supply's score.
 
 **What it doesn't measure.** This dataset is the change in the ~10-year surge level only. Not
 sea-level rise, waves, or flood depth: no product yet routes the Muis surge onto
