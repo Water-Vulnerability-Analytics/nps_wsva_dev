@@ -281,6 +281,9 @@ on ecology more than on water availability. In a drought experiment at 74
 grasslands and shrublands, productivity acclimated to multiyear drought
 unless the drought was extreme (1-in-100-year or rarer), and then losses after
 four years were about 2.5 times those of the first year (Ohlert et al., 2025).
+Deeper SPEI values make reported drought impacts more likely across European
+sectors, though impacts on public water supply were among the least
+predictable (Blauhut et al., 2016).
 
 One statement ties these together: severity carries through into streamflow,
 which makes it relevant to supplies and also makes it track runoff, while
@@ -398,6 +401,11 @@ intensity and capped months therefore reflects which supplies dry hardest; the
 value given to capped months hardly matters.
 
 # REFERENCES
+
+Blauhut, V., Stahl, K., Stagge, J. H., Tallaksen, L. M., De Stefano, L., &
+Vogt, J. (2016). Estimating drought risk across Europe from reported drought
+impacts, drought indices, and vulnerability factors. *Hydrology and Earth
+System Sciences*, 20, 2779-2800. <https://doi.org/10.5194/hess-20-2779-2016>
 
 Dracup, J. A., Lee, K. S., & Paulson, E. G. (1980). On the definition of
 droughts. *Water Resources Research*, 16(2), 297-302.
