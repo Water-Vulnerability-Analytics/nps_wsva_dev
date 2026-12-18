@@ -52,7 +52,8 @@ Scope:
 - **CONUS only.** Stations within 50 km of the lower 48 states and closer to the
   US than to Canada, Mexico, Cuba or the Bahamas.
 - **Already-processed data.** The input is `storm_surge_RP10_muis_2023.gpkg`,
-  the output of `process_storm_surge_data()`. Nothing is written.
+  the output of `process_storm_surge_data()`. This notebook doesn't save any
+  files.
 
 # Setup
 

@@ -34,9 +34,10 @@ SSP5-8.5, change from 1985-2014 to 2021-2050 within each model.
   percent and in metres. With 4 models it is the mean of the middle two.
   `Explore/explore_model_combination_muis.Rmd` compares it with the other options.
 
-Same scope as that notebook: CONUS stations only, with no water supplies and no
-distance or elevation weighting. The input is `storm_surge_RP10_muis_2023.gpkg`,
-the output of `process_storm_surge_data()`. Nothing is written.
+Like `explore_model_combination_muis.Rmd`, this notebook compares values at the
+surge stations in CONUS, before they're matched to water supplies, so there's no
+distance or elevation weighting. It reads `storm_surge_RP10_muis_2023.gpkg`,
+which `process_storm_surge_data()` creates, and doesn't save any files.
 
 # Setup
 

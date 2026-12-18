@@ -50,7 +50,7 @@ Each PDF is a histogram on the density scale with a kernel density line over it.
 The dashed line is the median. The subtitle gives the number of water supplies
 with a value, the number missing and the share of values that are exactly 0,
 since several indicators have a large spike at 0 that the density line smooths
-over. Nothing is written.
+over. This notebook doesn't save any files.
 
 # Setup
 
