@@ -38,7 +38,6 @@ worse).
   is. For each model run and period, average |SPEI| over the drought months;
   intensity change is the future average minus the historical average (about
   1.5 by construction). The number of drought months does not enter into it.
-  A run with no future drought months has no intensity value and is left out.
   Capped months count as 3.
 - **Frequency:** the change in the percentage of months in drought, in
   percentage points. Historical frequency is about 16% by construction.
@@ -265,9 +264,12 @@ taken over drought months.
 
 Severity is closer to what a water supply feels. As drought moves into soils,
 rivers and groundwater, catchments pool, delay, damp and lengthen it (Van
-Loon, 2015). Severity survives that trip better than intensity does: across
-1,089 catchments, it weakened on the way from precipitation to streamflow in
-65% of them, against 96% for intensity (Xiong et al., 2025). For river water
+Loon, 2015). Severity survives that trip better than intensity does. Xiong
+et al. (2025) matched droughts in precipitation with the droughts they caused
+in streamflow across 1,089 catchments. By the time a drought reached the
+river, its intensity had dropped in 96% of catchments, but its severity had
+dropped in only 65%. Rivers soften how deep a drought gets, but the drought
+also lasts longer, so its total deficit often holds up. For river water
 quality, how long flow stays critically low matters more than the lowest
 discharge (van Vliet & Zwolsman, 2008), and severity grows with the number of
 drought months as well as their depth. The cost is overlap: severity ranks
