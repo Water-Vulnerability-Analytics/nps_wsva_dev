@@ -35,8 +35,10 @@
 #'   `rapid/inputs/storm_surge/slosh` in the shared data folder.
 #' @param gdal_bin String. The folder holding a `gdal_translate` that reads
 #'   LERC. The function converts a 1-cell window first and stops with an
-#'   error if that fails. Default: the `WAVA_GDAL_BIN` environment variable,
-#'   or, if that isn't set, the folder of the `gdal_translate` on the `PATH`.
+#'   error if that fails. Not checked when every requested map is already
+#'   converted and `overwrite = FALSE`. Default: the `WAVA_GDAL_BIN`
+#'   environment variable, or, if that isn't set, the folder of the
+#'   `gdal_translate` on the `PATH`.
 #' @param overwrite Logical. What to do when a converted map already exists
 #'   in `output_dir`.
 #'   * `TRUE`: converts it again and replaces the file.
@@ -66,7 +68,11 @@ process_slosh_data <- function(slosh_dir = npswavacore::wava_data_path("all", "c
                                verbose = TRUE) {
 
   source_files <- file.path(slosh_dir, sprintf("us_Category%d_MOM_Inundation_HIGH.tif", categories))
+  output_files <- file.path(output_dir, basename(source_files))
   gdal_translate <- file.path(gdal_bin, "gdal_translate")
+
+  # The external GDAL is only needed if there's a map to convert
+  to_convert <- overwrite | !file.exists(output_files)
 
   # Input validation
   stopifnot(
@@ -74,7 +80,7 @@ process_slosh_data <- function(slosh_dir = npswavacore::wava_data_path("all", "c
     "categories must be whole numbers from 1 to 5"  = length(categories) > 0 && all(categories %in% 1:5),
     "a requested category's map is not in slosh_dir" = all(file.exists(source_files)),
     "no gdal_translate in gdal_bin; set WAVA_GDAL_BIN to a GDAL that reads LERC" =
-      nzchar(gdal_bin) && file.exists(gdal_translate)
+      !any(to_convert) || (nzchar(gdal_bin) && file.exists(gdal_translate))
   )
 
   if (verbose) {
@@ -91,16 +97,19 @@ process_slosh_data <- function(slosh_dir = npswavacore::wava_data_path("all", "c
     system2(gdal_translate, args, env = gdal_env, stdout = TRUE, stderr = TRUE)
   }
 
-  # Check this GDAL decodes LERC: convert one cell of the first map
-  test_file <- tempfile(fileext = ".tif")
-  test_out <- suppressWarnings(run_gdal_translate(c("-q", "-srcwin", 0, 0, 1, 1,
-                                                    shQuote(source_files[1]), shQuote(test_file))))
-  if (!is.null(attr(test_out, "status")) || !file.exists(test_file)) {
-    stop("The GDAL at ", gdal_bin, " can't read LERC-compressed files:\n",
-         paste(test_out, collapse = "\n"),
-         "\nSet WAVA_GDAL_BIN to one that can, e.g. the conda-forge build.")
+  # Check this GDAL decodes LERC: convert one cell of the first map to convert
+  if (any(to_convert)) {
+    test_file <- tempfile(fileext = ".tif")
+    test_out <- suppressWarnings(run_gdal_translate(c("-q", "-srcwin", 0, 0, 1, 1,
+                                                      shQuote(source_files[to_convert][1]),
+                                                      shQuote(test_file))))
+    if (!is.null(attr(test_out, "status")) || !file.exists(test_file)) {
+      stop("The GDAL at ", gdal_bin, " can't read LERC-compressed files:\n",
+           paste(test_out, collapse = "\n"),
+           "\nSet WAVA_GDAL_BIN to one that can, e.g. the conda-forge build.")
+    }
+    unlink(test_file)
   }
-  unlink(test_file)
 
   if (!dir.exists(output_dir)) dir.create(output_dir, recursive = TRUE)
 

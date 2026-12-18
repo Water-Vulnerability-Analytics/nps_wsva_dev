@@ -351,10 +351,16 @@ process_storm_surge_data(data_dir = npswavacore::wava_data_path("all", "coast_co
 ```
 
 The national NHC SLOSH storm surge maps are LERC-compressed, which the GDAL inside
-`terra` and `sf` can't read. This rewrites the Cat 3 map with DEFLATE,
-using an external GDAL that reads LERC (e.g. the conda-forge build; set
-`WAVA_GDAL_BIN` to its `bin` folder). Only needed once per NHC map version.
+`terra` and `sf` can't read. This rewrites the Cat 3 map with DEFLATE.
 See `src/process_slosh_data.R`.
+
+**Already done for the current maps (version 4, June 2026):** the converted
+Category 3 map is in the shared folder, `rapid/inputs/storm_surge/slosh/`, so this
+chunk skips it and you don't need to set anything up. It only needs converting
+again when NHC releases a new version. Update `slosh_dir` to the new maps' folder
+and set `overwrite = TRUE`. That takes about 2 minutes and needs a separate GDAL,
+on macOS or Linux: see the setup steps in `Explore/explore_lecz_slosh_overlap.Rmd`,
+and set `WAVA_GDAL_BIN` even if conda is in `~/anaconda3`.
 
 ```{r}
 process_slosh_data(slosh_dir = npswavacore::wava_data_path("all", "coast_comp_data",
