@@ -13,8 +13,9 @@ editor_options:
 ---
 
 > **Adopted (December 2026):** exposure from the SLOSH maps (Category 3 at the
-> point; Southern California, Category 2 within 100 m; elsewhere on the Pacific,
-> at or below 5 m and within 5 km of the shoreline), with no distance limit;
+> point; Southern California, Category 2 within 100 m; elsewhere on the Pacific
+> and where the national map wasn't modelled, at or below 5 m and within 5 km of
+> the shoreline), with no distance limit;
 > exposed supplies get the 75th percentile of the 4 models (the second highest),
 > in metres, with no distance or elevation weight and decreases set to 0; the
 > rest get `NA`. This notebook is the record of the comparison; where it says
@@ -1137,7 +1138,8 @@ national-map supplies have no wet or levee cell within about 3 km even at Cat 4
 DRTO's three and BICY_WS_006_01 (30 km inland). Sending them to the elevation and
 distance fallback instead of reading them as dry exposes DRTO's three (0.4 to
 2.5 m, at the shore), but DRTO has no station within 50 km, so none is newly
-scored. (An earlier version used Cat 5, whose raster stops at 36.76° N, so it also
+scored here. The final method has no station limit and uses the fallback where the
+map isn't modelled, so DRTO's three now get a value. (An earlier version used Cat 5, whose raster stops at 36.76° N, so it also
 flagged ACAD_WS_028_01 and the two CACO_WS_041 supplies; Cat 4 floods within 3 km
 of all three.)
 

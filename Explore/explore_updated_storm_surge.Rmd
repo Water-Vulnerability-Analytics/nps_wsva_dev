@@ -34,7 +34,10 @@ Surge Risk Maps (SLOSH):
 |---|---|
 | Atlantic and Gulf (national map) | the cell under the supply is wet in the Category 3 map |
 | Southern California (its own map, Category 1 and 2 only) | a Category 2 cell within 100 m is wet |
-| Rest of the Pacific (no map) | the supply is at or below 5 m and within 5 km of the shoreline |
+| Rest of the Pacific (no map), and places the national map doesn't model (Dry Tortugas) | the supply is at or below 5 m and within 5 km of the shoreline |
+
+The national map codes dry and unmodelled cells the same way, so a supply counts
+as unmodelled if the Category 3 map has no wet or levee cell within about 3 km.
 
 The SLOSH maps already account for ground elevation and for whether water can reach a
 place, which a distance and elevation weight can't. The Category 3 storm is the
@@ -132,7 +135,9 @@ surge <- calc_storm_surge_exposure(
 
 # Which rule applies to each supply, worked out the same way as in
 # calc_storm_surge_exposure(): the national map where its extent covers the
-# supply, then the Southern California map, then the no-map rule.
+# supply, then the Southern California map, then the no-map rule. A supply that is
+# exposed on a dry cell of the national map is one the map doesn't model, so the
+# no-map rule applied.
 slosh_extent <- function(path) as.vector(terra::ext(terra::rast(path)))
 national_ext <- slosh_extent(slosh_cat3_path)
 socal_ext <- slosh_extent(slosh_socal_cat2_path)
@@ -148,6 +153,15 @@ supply_info <- water_supplies |>
             region = coast_region(lon, lat)) |>
   distinct(wsd_source_id, park_unit, park_name, .keep_all = TRUE)
 
+cat3_map <- terra::rast(slosh_cat3_path)
+levels(cat3_map) <- NULL
+exposed_ids <- surge$wsd_source_id[surge$surge_exposed]
+unmodelled_ids <- supply_info |>
+  filter(wsd_source_id %in% exposed_ids, inside(lon, lat, national_ext)) |>
+  mutate(code = terra::extract(cat3_map, cbind(lon, lat))[[1]]) |>
+  filter(is.na(code) | !between(code, 1, 21)) |>
+  pull(wsd_source_id)
+
 coast_geometry <- read_csv(coast_geometry_path, show_col_types = FALSE) |>
   distinct(wsd_source_id, park_unit, park_name, .keep_all = TRUE)
 
@@ -159,6 +173,7 @@ surge <- surge |>
             by = c("wsd_source_id", "park_unit", "park_name")) |>
   mutate(change_cm = 100 * raw_surge_change_m,
          rule = factor(case_when(
+           wsd_source_id %in% unmodelled_ids ~ rule_levels[3],
            inside(lon, lat, national_ext) ~ rule_levels[1],
            inside(lon, lat, socal_ext) ~ rule_levels[2],
            TRUE ~ rule_levels[3]
@@ -178,10 +193,11 @@ folder to rebuild them. They are for display only, and coarser than the test:
   A block is shaded if any 10 m cell in it is wet.
 - **Southern California map (Category 2):** the same, at about 100 m.
 - **No map:** land at or below 5 m within 5 km of the NOAA CUSP shoreline,
-  outside both maps. The 5 km line is drawn dashed. The elevation is a ~100 m
-  terrain model from `elevatr`, not the USGS point elevations the test uses, and
-  land below sea level is left out of the shading. So a supply near the edge can
-  be shaded differently from its own result.
+  outside both maps. Dry Tortugas also uses this rule, but isn't shaded. The
+  5 km line is drawn dashed. The elevation is a ~100 m terrain model from
+  `elevatr`, not the USGS point elevations the test uses, and land below sea
+  level is left out of the shading. So a supply near the edge can be shaded
+  differently from its own result.
 
 ```{r}
 layer_dir <- file.path(tools::R_user_dir("nps_wsva_dev", "cache"), "storm_surge_map")

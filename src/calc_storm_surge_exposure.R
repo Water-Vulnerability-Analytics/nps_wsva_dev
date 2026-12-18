@@ -14,11 +14,17 @@
 #'   NPS Coastal Hazards protocol (Peek et al. 2022);
 #' * inside the Southern California SLOSH map, which goes up to Category 2:
 #'   any cell within 100 m of the supply is wet in the Category 2 map;
-#' * outside both maps (the rest of the Pacific coast): no map exists, so the
+#' * outside both maps (the rest of the Pacific coast), or inside the national
+#'   map where SLOSH wasn't run (e.g. Dry Tortugas): no map exists, so the
 #'   supply is exposed if it is at or below 5 m and within 5 km of the
 #'   shoreline (`coast_elev_m` and `coast_dist_m` from
 #'   [process_coastal_geometry()]). A supply missing from that table is not
 #'   exposed.
+#'
+#' The national map codes dry and unmodelled cells the same way. A supply is
+#' taken as unmodelled if the Category 3 map has no wet or levee cell within
+#' about 3 km of it: where the model was run, some ground that close to a low
+#' supply near the shore is flooded.
 #'
 #' Wet means a cell value of 1 to 21 (feet of inundation above ground; 21 is
 #' "more than 20 feet"). Levee cells (99) and dry or unmodelled cells (255)
@@ -80,7 +86,8 @@
 #' @param coast_geometry String or data frame. The distance to the coast
 #'   and elevation of each supply (`coast_dist_m`, `coast_elev_m`), from
 #'   [process_coastal_geometry()], joined by `wsd_source_id`, `park_unit`
-#'   and `park_name`. Used only for supplies outside both SLOSH maps.
+#'   and `park_name`. Used only for supplies with no SLOSH map: outside both maps,
+#'   or where the national one wasn't modelled.
 #'   * String: path to `coastal_site_geometry.csv`. Stops with an error if
 #'     the file doesn't exist.
 #'   * Data frame: the same table, already read.
@@ -145,12 +152,14 @@ calc_storm_surge_exposure <- function(water_supplies,
                                       output_dir = NULL,
                                       verbose = TRUE) {
 
-  # Exposure test where there's no SLOSH map: at or below this elevation and
-  # within this distance of the shoreline
+  # Exposure test where there's no SLOSH map, or the national one wasn't
+  # modelled: at or below this elevation and within this distance of the shoreline
   fallback_elev_m <- 5
   fallback_dist_m <- 5000
   # Southern California: a wet Category 2 cell within this distance
   socal_buffer_m <- 100
+  # National map: not modelled if there's no wet or levee cell within this distance
+  unmodelled_buffer_m <- 3000
 
   is_raster_input <- function(x) is.character(x) || inherits(x, "SpatRaster")
 
@@ -245,13 +254,35 @@ calc_storm_surge_exposure <- function(water_supplies,
                        dplyr::distinct(wsd_source_id, park_unit, park_name,
                                        .keep_all = TRUE),
                      by = c("wsd_source_id", "park_unit", "park_name")) |>
+    # Low and near the shoreline. Missing geometry = not exposed.
+    dplyr::mutate(low_near_shore = dplyr::coalesce(coast_elev_m <= fallback_elev_m &
+                                                     coast_dist_m <= fallback_dist_m, FALSE))
+
+  # National map: dry and unmodelled cells have the same code, so look for any
+  # wet or levee cell nearby. Only low supplies near the shoreline are checked;
+  # for the rest the answer is "not exposed" either way.
+  unmodelled <- rep(FALSE, nrow(water_supplies))
+  to_check <- in_national & !wet_national & exposure$low_near_shore
+  if (any(to_check)) {
+    is_modelled <- function(value) is_wet(value) | (!is.na(value) & value == 99)
+    # One small window per supply: the map is too large to read in one go
+    windows <- water_supplies[to_check, ] |>
+      sf::st_transform(5070) |>
+      sf::st_buffer(unmodelled_buffer_m) |>
+      sf::st_transform(terra::crs(national_map)) |>
+      sf::st_geometry()
+    unmodelled[to_check] <- vapply(seq_along(windows), function(i) {
+      cells <- terra::crop(national_map, terra::ext(terra::vect(windows[i])))
+      !any(is_modelled(terra::values(cells, mat = FALSE)))
+    }, logical(1))
+  }
+
+  exposure <- exposure |>
     dplyr::mutate(
       surge_exposed = dplyr::case_when(
-        in_national ~ wet_national,
+        in_national & !unmodelled ~ wet_national,
         in_socal ~ wet_socal,
-        # No map: low and near the shoreline. Missing geometry = not exposed.
-        TRUE ~ dplyr::coalesce(coast_elev_m <= fallback_elev_m &
-                                 coast_dist_m <= fallback_dist_m, FALSE)
+        TRUE ~ low_near_shore
       )
     ) |>
     dplyr::select(wsd_source_id, park_unit, park_name, surge_exposed)
@@ -260,7 +291,8 @@ calc_storm_surge_exposure <- function(water_supplies,
     message(sum(exposure$surge_exposed), " of ", nrow(exposure),
             " water supplies are exposed (national map ", sum(in_national & wet_national),
             ", Southern California ", sum(in_socal & wet_socal), ", no map ",
-            sum(exposure$surge_exposed & !in_national & !in_socal), ")")
+            sum(exposure$surge_exposed & !in_national & !in_socal),
+            ", national map not modelled ", sum(unmodelled), ")")
   }
 
   # ---- Change in surge ------------------------------------------------------
