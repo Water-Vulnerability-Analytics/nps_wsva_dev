@@ -22,7 +22,7 @@ editor_options:
 > final method. See `explore_updated_storm_surge.Rmd` and
 > `src/calc_storm_surge_exposure.R`.
 
-This notebook compares five ways of turning the Muis et al. (2023) storm surge
+This notebook compares six ways of turning the Muis et al. (2023) storm surge
 projections into one value per station. The data are the 10-year return period
 (RP10) surge levels for 4 HighResMIP models under SSP5-8.5. Change is the future
 period (2021-2050) minus the 1985-2014 baseline, from the same model.
@@ -34,11 +34,13 @@ period (2021-2050) minus the 1985-2014 baseline, from the same model.
 | C | Largest change of all 4 models × the share of the 4 that show an increase |
 | D | Median change of all 4 models |
 | E | Median change of 3 models (CMCC-CM2-VHR4 left out) |
+| F | 75th percentile of all 4 models, taken as the second-highest change. The method adopted. |
 
 B and C follow the flood indicator: a high-end value, weighted by how many
 models agree that the value goes up. D and E follow the paper, which uses the
 ensemble median because "with such a small ensemble, mean values are easily
-distorted by outliers".
+distorted by outliers". F is a high-end value that the single highest model
+never sets. It was added after the first five were compared.
 
 Each option is worked out twice: as an absolute change (metres) and as a percent
 change. In both units, A takes the largest value in that unit. (The old code
@@ -69,13 +71,14 @@ library(knitr)
 
 options(tigris_use_cache = TRUE)
 
-OPTIONS <- c("A", "B", "C", "D", "E")
+OPTIONS <- c("A", "B", "C", "D", "E", "F")
 OPTION_LABELS <- c(
   A = "A: max of 3",
   B = "B: max of 3 × agreement",
   C = "C: max of 4 × agreement",
   D = "D: median of 4",
-  E = "E: median of 3"
+  E = "E: median of 3",
+  F = "F: 75th percentile of 4"
 )
 MODEL_COLORS <- c(
   "CMCC-CM2-VHR4"       = "#E76F51",
@@ -246,7 +249,7 @@ agreement |>
   kable(digits = 2, caption = "How often the models agree, by region")
 ```
 
-# The five options
+# The six options
 
 ```{r}
 # One row per station for a given change column (abs_change or pct_change)
@@ -261,8 +264,11 @@ combine_models <- function(df, value_col) {
       max_4 = max(value),
       D = median(value),
       E = median(value[model != "CMCC-CM2-VHR4"]),
+      # type = 1 returns an actual model value: with 4 models, the second highest
+      F = quantile(value, probs = 0.75, type = 1, names = FALSE),
       max_model_3 = model[model != "CMCC-CM2-VHR4"][which.max(value[model != "CMCC-CM2-VHR4"])],
       max_model_4 = model[which.max(value)],
+      second_model_4 = model[order(value, decreasing = TRUE)][2],
       baseline_m = median(reference_mean),
       .groups = "drop"
     ) |>
@@ -301,19 +307,20 @@ options_long |>
 When the largest change is itself a decrease, every model shows a decrease and
 the agreement is 0, so B and C are 0 there.
 
-## Which model sets the maximum
+## Which model sets the value
 
 ```{r}
 bind_rows(
   options_both |> count(unit, model = max_model_3) |> mutate(option = "A and B (3 models)"),
-  options_both |> count(unit, model = max_model_4) |> mutate(option = "C (4 models)")
+  options_both |> count(unit, model = max_model_4) |> mutate(option = "C (4 models)"),
+  options_both |> count(unit, model = second_model_4) |> mutate(option = "F (4 models)")
 ) |>
   group_by(unit, option) |>
   mutate(share = n / sum(n)) |>
   ungroup() |>
   select(unit, option, model, share) |>
   pivot_wider(names_from = model, values_from = share, values_fill = 0) |>
-  kable(digits = 2, caption = "Share of stations where each model has the largest change")
+  kable(digits = 2, caption = "Share of stations where each model has the largest change (A, B, C) or the second largest (F)")
 ```
 
 ## How much the options agree with each other
@@ -348,7 +355,7 @@ rank_wide <- options_long |>
 
 rank_wide |>
   group_by(unit) |>
-  summarize(across(c(A, B, C, E),
+  summarize(across(c(A, B, C, E, F),
                    ~ mean(abs(.x - D) > 20),
                    .names = "{.col} vs D")) |>
   kable(digits = 2,
@@ -472,6 +479,11 @@ whose projection they end up reporting:
 - **D** is the mean of the middle two of 4 models. It is the option closest to
   all the others: rho 0.63-0.77 with A, B and E, and the highest of any option
   with C (0.43-0.48).
+- **F (adopted)** falls between A and D. Its median change is 2.6 cm, against
+  3.8 cm for A and 1.0 cm for D, and it is positive at 84% of stations. It ranks
+  stations most like D (rho 0.86-0.89), then A and B (0.75-0.78). No one model
+  supplies most of its values: EC-Earth3P-HR supplies 41%, HadGEM3-GC31-HM 26%,
+  and CMCC and HadGEM3-GC31-HM-SST about 17% each.
 
 Percent change does what the argument above predicts. With the high-end options
 it moves low-baseline stations up and high-baseline stations down. Under A, for
@@ -482,7 +494,8 @@ only 7% of stations move more than 20 points. Units matter most for C, where
 percent change and the low Pacific baselines push the CMCC signal up further
 (rho with baseline −0.61).
 
-I'd go with **D, the median of all 4 models, in metres.**
+Among A to E, before F was added, my recommendation was **D, the median of all 4
+models, in metres.**
 
 - It is what the paper and the Copernicus product recommend for a 4-model
   ensemble.
@@ -503,3 +516,10 @@ Whatever we choose, the method text should say that the projected changes are
 small and that the models disagree on their direction. Under D, the change is
 under 5 cm at 90% of stations. The indicator is therefore a weak signal, which the paper's own
 conclusion also says.
+
+## What was adopted
+
+The team chose **F, the 75th percentile of all 4 models, in metres**, instead of
+D. It is a high-end value that the single highest model never sets, so
+CMCC-CM2-VHR4, which runs high, stays in without driving the result. The signal
+is still weak: under F, the change is under 5 cm at 72% of stations.
