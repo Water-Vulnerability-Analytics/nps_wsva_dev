@@ -1,0 +1,366 @@
+---
+title: "Drought Exposure: Which Drought Measure Adds Information Beyond Runoff?"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    code_folding: hide
+editor_options:
+  markdown:
+    wrap: 80
+---
+
+Goal: pick a drought indicator that does not repeat what the runoff indicator
+already tells us. Each drought measure from `calc_drought_exposure()` is
+checked against runoff change from `calc_runoff_exposure()`, using the
+most-drying end of the ensemble: p10 for runoff and SPEI change, p90 for the
+drought event measures.
+
+# TERMS
+
+SPEI-12 is fitted to each model run's 1980-2010 period and compared with
+2035-2065. A **drought month** is a month with SPEI ≤ −1 (moderate drought or
+worse).
+
+- **Runoff drying:** the existing runoff indicator. It is the percent change in
+  mean annual runoff (LOCA2 monthly water balance model) with its sign flipped,
+  so a larger value means drier.
+- **SPEI drying:** the original drought indicator, the mean SPEI change with
+  its sign flipped.
+- **Severity:** the change in drought severity (future minus historical),
+  where severity is the sum of |SPEI| over drought months, per year, so it
+  grows with both more droughts and deeper ones. Historical severity is about
+  2.9 per year at every site by construction, which means the change mostly
+  reflects the future value.
+- **Frequency:** the change in the percentage of months in drought, in
+  percentage points. Historical frequency is about 16% by construction.
+- **Intensity:** the recommended indicator (see RECOMMENDATION). It is the
+  change in how deep a typical drought month is. For each model run and
+  period, average |SPEI| over the drought months; intensity change is the
+  future average minus the historical average (about 1.5 by construction).
+  The number of drought months does not enter into it. A run with no future
+  drought months has no intensity value and is left out. Capped months count
+  as 3.
+- **Duration:** the change in the longest run of drought months in a row, in
+  months.
+
+Every measure is taken from the model run nearest its most-drying percentile.
+Runoff and SPEI change get smaller as conditions dry, so that end is p10 for
+them. The drought event measures get bigger, so theirs is p90 (p10 would pick
+the run with the least drought). Flipping the sign on runoff and SPEI makes a
+higher value mean drier for every measure.
+
+| Measure | A bigger value means | Most-drying end | Column used |
+|---|---|---|---|
+| Runoff change (%) | wetter | p10 | `-raw_runoff_change_p10` |
+| SPEI change | wetter | p10 | `-raw_spei_change_p10` |
+| Severity change | more drought | p90 | `raw_drought_severity_change_p90` |
+| Frequency change | more drought | p90 | `raw_drought_pct_months_change_p90` |
+| Intensity change | more drought | p90 | `raw_drought_intensity_change_p90` |
+| Duration change | more drought | p90 | `raw_drought_longest_event_change_p90` |
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+source("setup.R")
+mapviewOptions(fgb = FALSE)
+
+# NPS Park Tiles need NPS_BASEMAP_TOKEN (see the README); without it the maps
+# fall back to mapview's default basemaps.
+use_nps_basemaps <- tryCatch({
+  nps_basemap_token()
+  TRUE
+}, error = function(e) FALSE)
+```
+
+```{r calc-exposure, cache=TRUE}
+water_supplies <- get_wsd(rapid = TRUE)
+
+drought_exp <- read_csv("data/rapid/outputs/drought_exposure_2026-11-19.csv")
+```
+
+```{r calc-runoff, cache=TRUE}
+# Same settings as rapid_workflow.Rmd. Takes about 10 minutes; the chunk is
+# cached, so delete the _cache folder to rerun.
+runoff_exp <- calc_runoff_exposure(water_supplies = water_supplies,
+                                   runoff_data = "data/rapid/inputs/loca2_runoff_water_supplies/",
+                                   hindcast = TRUE,
+                                   historical = c(1980, 2010),
+                                   future = c(2035, 2065),
+                                   water_year = TRUE,
+                                   verbose = FALSE)
+```
+
+```{r prep}
+dr <- drought_exp |>
+  transmute(wsd_source_id, park_unit,
+            spei_drying = -raw_spei_change_p10,
+            severity    = raw_drought_severity_change_p90,
+            frequency   = raw_drought_pct_months_change_p90,
+            intensity   = raw_drought_intensity_change_p90,
+            duration    = raw_drought_longest_event_change_p90,
+            pct_capped  = raw_spei_future_report_pct_neg_inf_months) |>
+  inner_join(runoff_exp |>
+               transmute(wsd_source_id, park_unit,
+                         runoff_drying = -raw_runoff_change_p10),
+             by = c("wsd_source_id", "park_unit"))
+
+dr_sf <- water_supplies |>
+  select(wsd_source_id, park_unit) |>
+  inner_join(dr, by = c("wsd_source_id", "park_unit"))
+```
+
+# DO THEY CORRELATE?
+
+Spearman rank correlation across supplies (1 = same ranking). Read the
+`runoff_drying` row: a drought measure with a lower value there adds more
+information beyond runoff.
+
+```{r correlation}
+round(cor(st_drop_geometry(dr_sf)[, c("runoff_drying", "spei_drying",
+                                      "severity", "frequency",
+                                      "intensity", "duration")],
+          use = "complete.obs", method = "spearman"), 2)
+```
+
+Result (1,392 supplies, all at the most-drying end):
+
+Against runoff, the correlations are 0.62 for SPEI drying, 0.63 for severity,
+0.64 for frequency, 0.60 for duration and 0.44 for intensity.
+
+Among the drought measures, severity and frequency correlate with SPEI drying
+at 0.98 and duration at 0.92, so they mostly re-label the mean SPEI shift.
+Intensity correlates with SPEI drying at 0.72.
+
+Intensity overlaps least with runoff because it tracks how deep drought
+months get and ignores how many there are. Runoff responds to total water,
+which follows the mean shift.
+
+# DOES ANYTHING HIT A CEILING?
+
+Future frequency is about 16% plus the change, so a change of 80 or more
+percentage points means a supply is in drought almost every future month.
+Capped months are `-Inf` SPEI values set to −3, which flatten severity.
+
+```{r ceiling}
+c(supplies                    = nrow(dr),
+  frequency_change_80pp_plus  = sum(dr$frequency >= 80, na.rm = TRUE),
+  over_10pct_months_capped    = sum(dr$pct_capped > 10, na.rm = TRUE))
+```
+
+Result: 11 supplies have a frequency change of 80 percentage points or more,
+and none has more than 10% of its future months capped.
+
+# HOT SPOTS
+
+`r if (!use_nps_basemaps) "*NPS Park Tiles are not shown because NPS_BASEMAP_TOKEN is not set; the maps use mapview's default basemaps.*"`
+
+Runoff drying, SPEI drying, intensity and severity, side by side. The four
+maps are synchronized, so panning or zooming one moves the others.
+
+```{r map-measures}
+measure_map <- function(data, column, label) {
+  m <- mapview(data, zcol = column, layer.name = label, map.types = NULL)
+  if (use_nps_basemaps) add_nps_basemaps(m) else m
+}
+
+leafsync::sync(
+  measure_map(dr_sf, "runoff_drying", "Runoff drying (p10, flipped, %)"),
+  measure_map(dr_sf, "spei_drying",   "SPEI drying (p10, flipped)"),
+  measure_map(dr_sf, "intensity",     "Intensity change p90 (|SPEI|)"),
+  measure_map(dr_sf, "severity",      "Severity change p90 (|SPEI|/yr)"),
+  ncol = 2
+)
+```
+
+Top 10% of supplies by runoff drying and by drought intensity. "Both" means
+the two indicators flag the same supply; "Intensity only" marks supplies that
+only intensity would bring into the analysis.
+
+```{r map-hotspots}
+top10 <- function(x) x >= quantile(x, 0.9, na.rm = TRUE)
+
+hot_sf <- dr_sf |>
+  mutate(hot_runoff = top10(runoff_drying),
+         hot_int    = top10(intensity),
+         hotspot    = case_when(hot_runoff & hot_int ~ "Both",
+                                hot_int              ~ "Intensity only",
+                                hot_runoff           ~ "Runoff only")) |>
+  filter(!is.na(hotspot))
+
+table(hot_sf$hotspot)
+
+measure_map(hot_sf, "hotspot", "Top-10% hot spot: runoff vs. intensity")
+```
+
+The two indicators mostly flag different supplies. Of 236 hot-spot supplies,
+45 are flagged by both, 95 by intensity only and 96 by runoff only.
+
+- **Both:** the desert Southwest (CURE, MOJA, PECO, GUMO, DINO).
+- **Intensity only:** the arid interior and Colorado River basin (LAKE, GLCA,
+  DEVA, BIBE, JODA, LARO), where droughts get deeper even though the percent
+  drop in runoff is not among the largest.
+- **Runoff only:** south Florida (EVER, BICY, BISC) and ZION, where runoff
+  drops a lot in percentage terms but drought months get only a little deeper.
+
+# RECOMMENDATION
+
+Severity and intensity are both reasonable drought indicators. Both come from
+the theory of runs, which describes a drought by its duration, its cumulative
+deficit (severity) and its average deficit, which Dracup et al. (1980) call
+magnitude. Intensity here is that average deficit, taken over drought months.
+The literature makes a case for each.
+
+The case for severity is that it is closer to what a water supply feels. As
+drought moves into soils, rivers and groundwater, catchments pool, delay, damp
+and lengthen it (Van Loon, 2015). Severity survives that trip better than
+intensity: across 1,089 catchments, it weakened on the way from precipitation
+to streamflow in 65% of them, against 96% for intensity (Xiong et al., 2025).
+For river water quality, how long flow stays critically low matters more than
+the lowest discharge (van Vliet & Zwolsman, 2008), and severity grows with the
+number of drought months as well as their depth.
+
+The case for intensity is that depth is its own stress. In a drought
+experiment at 74 grasslands and shrublands, productivity acclimated to
+multiyear drought unless the drought was extreme (1-in-100-year or rarer), and
+then losses after four years were about 2.5 times those of the first year
+(Ohlert et al., 2025).
+
+This analysis asks which indicator adds the most beyond runoff, and on that
+test intensity wins. Its correlation with runoff drying is 0.44, against 0.63
+for severity, and 95 of its 140 hot spots fall outside runoff's top 10%.
+Severity correlates with SPEI drying at 0.98, so with a fixed historical
+reference it mostly repeats the original drought indicator; frequency (0.98)
+and duration (0.92) do the same. Xiong et al.'s result fits the data: the
+measure that streamflow damps most is the one that overlaps least with runoff.
+
+Use the p90 change in drought intensity alongside runoff, as a measure of
+climatic and ecological stress at each supply, with runoff as the measure of
+the supply itself. Severity remains a sound choice if the aim shifts to
+matching supply impacts, though it would add little that runoff and SPEI
+drying do not already carry.
+
+Two limits carry over from the definition: runs with no future drought months
+are left out of the intensity percentiles, and capped `-Inf` months count as 3.
+Setting the cap to 2.5 or 3.5 instead barely changes the result (see
+SUPPLEMENT).
+
+# SUPPLEMENT: DOES THE −INF CAP CHANGE THE RESULT?
+
+`-Inf` SPEI months count as −3 everywhere above. The supplies with the
+deepest droughts also have the most capped months (rank correlation about 0.8
+between intensity and the share of capped months), so this section re-runs
+`calc_drought_exposure()` with the cap at 2.5 and 3.5 and repeats the
+comparisons. Cap 3 is `drought_exp` from the `calc-exposure` chunk.
+
+```{r cap-runs}
+# Each run takes about 28 minutes, so the results are saved and read back
+# when the file exists.
+cap_files <- c(`2.5` = "data/rapid/outputs/drought_exposure_cap2.5_2026-12-18.csv",
+               `3.5` = "data/rapid/outputs/drought_exposure_cap3.5_2026-12-18.csv")
+
+cap_runs <- lapply(names(cap_files), function(cap) {
+  f <- cap_files[[cap]]
+  if (!file.exists(f)) {
+    res <- calc_drought_exposure(water_supplies,
+                                 drought_data = "data/rapid/inputs/loca2_drought_monthly_1980-2010_2035-2065_hindcast-TRUE.parquet",
+                                 spei_scale = 12,
+                                 spei_inf_cap = as.numeric(cap),
+                                 historical = c(1980, 2010),
+                                 future = c(2035, 2065),
+                                 water_year = TRUE,
+                                 verbose = FALSE)
+    write_csv(res, f)
+  }
+  read_csv(f, show_col_types = FALSE)
+})
+names(cap_runs) <- names(cap_files)
+cap_runs[["3"]] <- drought_exp
+
+cap_dr <- bind_rows(lapply(names(cap_runs), function(cap) {
+  cap_runs[[cap]] |>
+    transmute(wsd_source_id, park_unit,
+              cap         = as.numeric(cap),
+              spei_drying = -raw_spei_change_p10,
+              severity    = raw_drought_severity_change_p90,
+              frequency   = raw_drought_pct_months_change_p90,
+              intensity   = raw_drought_intensity_change_p90,
+              duration    = raw_drought_longest_event_change_p90)
+})) |>
+  inner_join(dr |> select(wsd_source_id, park_unit, runoff_drying),
+             by = c("wsd_source_id", "park_unit"))
+```
+
+Spearman correlation of each measure with runoff drying, by cap:
+
+```{r cap-correlation}
+spearman <- function(x, y) cor(x, y, use = "complete.obs", method = "spearman")
+
+cap_dr |>
+  group_by(cap) |>
+  summarise(across(c(spei_drying, severity, frequency, intensity, duration),
+                   \(x) round(spearman(x, runoff_drying), 3)))
+```
+
+Rank agreement of intensity between caps:
+
+```{r cap-intensity}
+int_by_cap <- cap_dr |>
+  select(wsd_source_id, park_unit, cap, intensity) |>
+  pivot_wider(names_from = cap, values_from = intensity, names_prefix = "cap_")
+
+round(cor(int_by_cap[, c("cap_2.5", "cap_3", "cap_3.5")],
+          use = "complete.obs", method = "spearman"), 3)
+```
+
+Top-10% hot spots by cap, and how many of the cap-3 intensity-only hot spots
+stay intensity-only at the other caps:
+
+```{r cap-hotspots}
+cap_hot <- cap_dr |>
+  group_by(cap) |>
+  mutate(hot_runoff = top10(runoff_drying),
+         hot_int    = top10(intensity),
+         hotspot    = case_when(hot_runoff & hot_int ~ "Both",
+                                hot_int              ~ "Intensity only",
+                                hot_runoff           ~ "Runoff only")) |>
+  ungroup() |>
+  filter(!is.na(hotspot))
+
+table(cap = cap_hot$cap, hotspot = cap_hot$hotspot)
+
+int_only   <- filter(cap_hot, hotspot == "Intensity only")
+int_only_3 <- filter(int_only, cap == 3)
+c(cap_3_intensity_only = nrow(int_only_3),
+  still_at_cap_2.5     = nrow(semi_join(int_only_3, filter(int_only, cap == 2.5),
+                                        by = c("wsd_source_id", "park_unit"))),
+  still_at_cap_3.5     = nrow(semi_join(int_only_3, filter(int_only, cap == 3.5),
+                                        by = c("wsd_source_id", "park_unit"))))
+```
+
+Result: intensity's correlation with runoff drying stays at 0.44 at every
+cap, and its rankings agree at 0.995 or higher across caps. The hot-spot counts
+shift by two or three supplies, and of the 95 intensity-only hot spots at cap
+3, 94 stay intensity-only at cap 2.5 and 91 at cap 3.5. Severity, frequency,
+duration and SPEI drying keep the same rankings. The 0.8 correlation between
+intensity and capped months therefore reflects which supplies dry hardest; the
+value given to capped months hardly matters.
+
+# REFERENCES
+
+Dracup, J. A., Lee, K. S., & Paulson, E. G. (1980). On the definition of
+droughts. *Water Resources Research*, 16(2), 297-302.
+<https://doi.org/10.1029/WR016i002p00297>
+
+Ohlert, T. J., Smith, M. D., Collins, S. L., Knapp, A. K., et al. (2025).
+Drought intensity and duration interact to magnify losses in primary
+productivity. *Science*. <https://doi.org/10.1126/science.ads8144>
+
+Van Loon, A. F. (2015). Hydrological drought explained. *WIREs Water*, 2(4),
+359-392. <https://doi.org/10.1002/wat2.1085>
+
+van Vliet, M. T. H., & Zwolsman, J. J. G. (2008). Impact of summer droughts
+on the water quality of the Meuse river. *Journal of Hydrology*, 353(1-2),
+1-17. <https://doi.org/10.1016/j.jhydrol.2008.01.001>
+
+Xiong, H., Han, J., & Yang, Y. (2025). Propagation from meteorological to
+hydrological drought: Characteristics and influencing factors. *Water Resources
+Research*, 61, e2024WR037765. <https://doi.org/10.1029/2024WR037765>

@@ -14,12 +14,39 @@
 #'    `-spei_inf_cap`; how many were capped is kept as diagnostics.
 #' 3. The change is the mean future SPEI minus the mean historical SPEI
 #'    (negative = drier). A period needs SPEI for at least 90% of its months.
+#' 4. Drought months are months with SPEI at or below `drought_threshold`
+#'    (run theory; Yevjevich, 1967). For each period these measures are
+#'    calculated, and the change is future minus historical:
+#'    * **severity**: the sum of |SPEI| over drought months, per year
+#'      (SPEI units per year). It grows when droughts become more frequent,
+#'      deeper or both;
+#'    * **frequency**: the percentage of months in drought;
+#'    * **intensity**: the mean |SPEI| of drought months. This is the main
+#'      drought indicator, because it is the measure that repeats the runoff
+#'      and mean SPEI changes least. It is `NA` for a period with no drought
+#'      months;
+#'    * **duration**: the longest run of drought months in a row.
+#'
+#'    The mean change in SPEI tells you whether a site gets drier on average.
+#'    These measures tell you how often it is in drought and how bad those
+#'    droughts are (Spinoni et al., 2014).
 #'
 #' The ensemble is then summarized per site: the runs closest to the 10th,
-#' 50th and 90th percentiles of the change, and the percentage of runs that
-#' get drier. How the historical period was built (model historical runs or
-#' the training run) is decided upstream by `process_drought_data(hindcast =
-#' ...)`, so there is no `hindcast` argument here.
+#' 50th and 90th percentiles of each change, and the percentage of runs that
+#' get drier, show more severe drought or show more intense drought.
+#' Intensity is scored on its absolute change, and a larger increase gets a
+#' higher score. Runs with no future drought months have no intensity value
+#' and are left out of its percentiles and agreement. Because each run's
+#' historical period is also its SPEI reference, historical drought frequency
+#' is fixed at about 16% of months for a threshold of -1, so the changes
+#' mostly show the future values.
+#'
+#' With a fixed historical reference, strong warming (and so higher PET) can
+#' keep future SPEI below the threshold for most months in dry places. The
+#' frequency measure then nears 100% and stops telling sites apart (Milly &
+#' Dunne, 2016). `-Inf` months count as `-spei_inf_cap` in the severity sum
+#' and the intensity mean, so check the `raw_spei_*inf*` diagnostics at sites
+#' with many capped months.
 #'
 #' @param water_supplies sf object. The water supplies, with `wsd_source_id`
 #'   and `park_unit` columns, e.g. from [npswavacore::get_wsd()]. Only their IDs
@@ -37,7 +64,11 @@
 #'   number of at least 1. Default: `12`.
 #' @param spei_inf_cap Numeric. The absolute value that replaces `Inf` and
 #'   `-Inf` SPEI values before the means are taken. Must be positive.
-#'   Default: `4`.
+#'   Default: `3`.
+#' @param drought_threshold Numeric. The SPEI value at or below which a month
+#'   counts as a drought month for the severity, frequency, intensity and
+#'   duration measures. `-1` is moderate drought, `-1.5` severe and `-2`
+#'   extreme (McKee et al., 1993). Must be negative. Default: `-1`.
 #' @param historical Character or numeric vector of 2 years, e.g.
 #'   `c(1980, 2010)`. The first and last year of the historical period. It
 #'   must be covered by `drought_data`. Required.
@@ -77,13 +108,48 @@
 #'     model run closest to that percentile;
 #'   * `raw_spei_models_showing_decrease`: the percentage of model runs that
 #'     get drier; `raw_spei_model_count`: the number of runs;
+#'   * `raw_drought_intensity_change_p10`, `_p50`, `_p90`: the change in
+#'     drought intensity (mean |SPEI| of drought months) of the run closest
+#'     to that percentile; positive = deeper drought months;
+#'   * `raw_drought_intensity_models_showing_increase`: the percentage of
+#'     runs with an intensity value whose drought months get deeper;
+#'   * `raw_drought_severity_change_*` (SPEI units per year),
+#'     `raw_drought_pct_months_change_*` (percentage points) and
+#'     `raw_drought_longest_event_change_*` (months), each at `_p10`, `_p50`
+#'     and `_p90`, and `raw_drought_severity_models_showing_increase`: the
+#'     change in severity, frequency and duration, picked the same way. These
+#'     are diagnostics and are not standardized;
 #'   * `raw_spei_*inf*` columns: counts and percentages of capped `Inf` and
 #'     `-Inf` months, over all fitted months, the reporting months, and each
 #'     period, and the percentage of runs with any;
 #'   * `norm_*` and `rank_*` versions of the SPEI change (inverted, so the
-#'     largest drying gets the highest score) and of
-#'     `raw_spei_models_showing_decrease`, from
+#'     largest drying gets the highest score), of the drought intensity change
+#'     (not inverted: the largest increase gets the highest score), and of
+#'     `raw_spei_models_showing_decrease` and
+#'     `raw_drought_intensity_models_showing_increase`, from
 #'     [add_standardized_indicators()].
+#' @references
+#' McKee, T. B., Doesken, N. J., & Kleist, J. (1993). The relationship of
+#' drought frequency and duration to time scales. In *Proceedings of the 8th
+#' Conference on Applied Climatology* (pp. 179–184). American Meteorological
+#' Society.
+#'
+#' Milly, P. C. D., & Dunne, K. A. (2016). Potential evapotranspiration and
+#' continental drying. *Nature Climate Change, 6*(10), 946–949.
+#' https://doi.org/10.1038/nclimate3046
+#'
+#' Spinoni, J., Naumann, G., Carrao, H., Barbosa, P., & Vogt, J. (2014). World
+#' drought frequency, duration, and severity for 1951–2010. *International
+#' Journal of Climatology, 34*(8), 2792–2804. https://doi.org/10.1002/joc.3875
+#'
+#' Vicente-Serrano, S. M., Beguería, S., & López-Moreno, J. I. (2010). A
+#' multiscalar drought index sensitive to global warming: The Standardized
+#' Precipitation Evapotranspiration Index. *Journal of Climate, 23*(7),
+#' 1696–1718. https://doi.org/10.1175/2009JCLI2909.1
+#'
+#' Yevjevich, V. (1967). *An objective approach to definitions and
+#' investigations of continental hydrologic droughts* (Hydrology Paper No.
+#' 23). Colorado State University.
 #' @export
 #' @seealso [process_drought_data()], which makes `drought_data`;
 #'   [calc_drought_sensitivity()] for the historical trend.
@@ -97,12 +163,15 @@
 #'                                      historical = c(1980, 2010),
 #'                                      future = c(2035, 2065))
 #' drought_exp[, c("wsd_source_id", "raw_spei_change_p10", "raw_spei_change_p50",
-#'                 "raw_spei_models_showing_decrease")]
+#'                 "raw_spei_models_showing_decrease",
+#'                 "raw_drought_intensity_change_p50",
+#'                 "raw_drought_intensity_models_showing_increase")]
 
 calc_drought_exposure <- function(water_supplies,
                                   drought_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_drought_monthly_1980-2010_2035-2065_hindcast-TRUE.parquet"),
                                   spei_scale = 12,
-                                  spei_inf_cap = 4,
+                                  spei_inf_cap = 3,
+                                  drought_threshold = -1,
                                   historical,
                                   future,
                                   water_year = TRUE,
@@ -121,6 +190,9 @@ calc_drought_exposure <- function(water_supplies,
     "spei_inf_cap must be a positive finite number" = length(spei_inf_cap) == 1 &&
       is.finite(spei_inf_cap) &&
       spei_inf_cap > 0,
+    "drought_threshold must be a negative number" = length(drought_threshold) == 1 &&
+      is.finite(drought_threshold) &&
+      drought_threshold < 0,
     "historical must be length 2" = length(historical) == 2,
     "future must be length 2" = length(future) == 2,
     "save is TRUE but output_dir not provided" = !save || !is.null(output_dir)
@@ -184,6 +256,7 @@ calc_drought_exposure <- function(water_supplies,
     message("Minimum historical SPEI months required: ", min_hist_months, " of ", expected_hist_months)
     message("Minimum future SPEI months required: ", min_future_months, " of ", expected_future_months)
     message("Infinite SPEI cap: +/-", spei_inf_cap)
+    message("Drought month threshold: SPEI <= ", drought_threshold)
   }
   
   # ---------------------------------------------------------------------------
@@ -270,7 +343,33 @@ calc_drought_exposure <- function(water_supplies,
   if (!nrow(climate_monthly)) {
     stop("No drought records remained after filtering to SPEI input windows.")
   }
-  
+
+  # Warn when the data do not cover the padding and reporting months. A month
+  # without a full spei_scale window gets no SPEI (SPEI::spei() returns NA for
+  # a window with a missing month), and the 90% coverage rule would hide it.
+  coverage <- climate_monthly[
+    !is.na(monthly_balance),
+    .(first_ym = min(ym), last_ym = max(ym)),
+    by = drought_period
+  ]
+  needed <- data.table::data.table(
+    drought_period = c("historical", "future"),
+    need_start = c(hist_input_start_month, future_input_start_month),
+    need_end = c(hist_input_end_month, future_input_end_month)
+  )
+  coverage <- coverage[needed, on = "drought_period"]
+  short <- coverage[is.na(first_ym) | first_ym > need_start | last_ym < need_end]
+
+  for (j in seq_len(nrow(short))) {
+    warning(
+      "drought_data's ", short$drought_period[j], " months run from ",
+      short$first_ym[j], " to ", short$last_ym[j], ", but SPEI-", spei_scale,
+      " needs ", short$need_start[j], " to ", short$need_end[j],
+      ". Months without a full window get no SPEI value.",
+      call. = FALSE
+    )
+  }
+
   # Dedupe accidental duplicate source rows. The processed data should already
   # be deduped, but this keeps the exposure function safe.
   data.table::setorder(
@@ -383,6 +482,46 @@ calc_drought_exposure <- function(water_supplies,
     )
   }
   
+  # ---------------------------------------------------------------------------
+  # Drought event measures for one period of monthly SPEI (run theory)
+  # ---------------------------------------------------------------------------
+
+  # A drought month is a month with SPEI at or below the threshold. Missing
+  # months count as not-drought, so they break a run of drought months.
+  drought_stats <- function(spei_vals) {
+    valid <- !is.na(spei_vals)
+    n_valid <- sum(valid)
+
+    if (!n_valid) {
+      return(list(severity = NA_real_, pct_months = NA_real_,
+                  intensity = NA_real_, longest_event = NA_real_))
+    }
+
+    in_drought <- valid & spei_vals <= drought_threshold
+    runs <- rle(in_drought)
+    drought_runs <- runs$lengths[runs$values]
+
+    list(
+      # Sum of |SPEI| over drought months, per year of valid months
+      severity = 12 * sum(abs(spei_vals[in_drought])) / n_valid,
+      # Share of valid months in drought
+      pct_months = 100 * sum(in_drought) / n_valid,
+      # Average depth of a drought month (NA if there were none)
+      intensity = if (any(in_drought)) mean(abs(spei_vals[in_drought])) else NA_real_,
+      # Longest stretch of drought months in a row
+      longest_event = if (length(drought_runs)) as.numeric(max(drought_runs)) else 0
+    )
+  }
+
+  # Value of the actual model run closest to each ensemble percentile
+  # (same rule as the SPEI change below)
+  nearest_percentiles <- function(x) {
+    x <- x[is.finite(x)]
+    if (!length(x)) return(rep(NA_real_, 3))
+    q <- stats::quantile(x, c(0.10, 0.50, 0.90))
+    vapply(q, function(qq) x[which.min(abs(x - qq))], numeric(1), USE.NAMES = FALSE)
+  }
+
   # ---------------------------------------------------------------------------
   # Build SPEI change for one model / SSP / run
   # ---------------------------------------------------------------------------
@@ -550,14 +689,23 @@ calc_drought_exposure <- function(water_supplies,
       
       total_fit_months <- length(hist_spei) + length(future_spei)
       total_report_months <- hist_report_months + future_report_months
-      
+
+      # Drought frequency / intensity / duration for each reporting period
+      hist_dr <- drought_stats(hist_spei[hist_idx])
+      fut_dr  <- drought_stats(future_spei[future_idx])
+
       out[[i]] <- data.table::data.table(
         wsd_source_id = this_wsd,
         park_unit = this_pk,
-        
+
         spei_historical = if (hist_n > 0L) mean(hist_spei[hist_idx], na.rm = TRUE) else NA_real_,
         spei_future = if (future_n > 0L) mean(future_spei[future_idx], na.rm = TRUE) else NA_real_,
-        
+
+        drought_severity_change      = fut_dr$severity - hist_dr$severity,
+        drought_pct_months_change    = fut_dr$pct_months - hist_dr$pct_months,
+        drought_intensity_change     = fut_dr$intensity - hist_dr$intensity,
+        drought_longest_event_change = fut_dr$longest_event - hist_dr$longest_event,
+
         hist_months_used = hist_n,
         future_months_used = future_n,
         
@@ -738,14 +886,44 @@ calc_drought_exposure <- function(water_supplies,
       future_report_neg_inf <- sum(spei_future_report_neg_inf_months, na.rm = TRUE)
       
       future_report_months <- sum(future_months_used, na.rm = TRUE)
-      
+
+      sev  <- nearest_percentiles(drought_severity_change)
+      freq <- nearest_percentiles(drought_pct_months_change)
+      ints <- nearest_percentiles(drought_intensity_change)
+      dur  <- nearest_percentiles(drought_longest_event_change)
+
       .(
         raw_spei_change_p10 = p10,
         raw_spei_change_p50 = p50,
         raw_spei_change_p90 = p90,
         raw_spei_models_showing_decrease = 100 * sum(spei_change < 0) / .N,
         raw_spei_model_count = .N,
-        
+
+        # Drought intensity (main drought indicator)
+        raw_drought_intensity_change_p10 = ints[1],
+        raw_drought_intensity_change_p50 = ints[2],
+        raw_drought_intensity_change_p90 = ints[3],
+        raw_drought_intensity_models_showing_increase = if (any(is.finite(drought_intensity_change))) {
+          100 * sum(drought_intensity_change > 0, na.rm = TRUE) /
+            sum(is.finite(drought_intensity_change))
+        } else {
+          NA_real_
+        },
+
+        # Drought severity, frequency and duration diagnostics
+        raw_drought_severity_change_p10 = sev[1],
+        raw_drought_severity_change_p50 = sev[2],
+        raw_drought_severity_change_p90 = sev[3],
+        raw_drought_severity_models_showing_increase = 100 *
+          sum(drought_severity_change > 0, na.rm = TRUE) / .N,
+
+        raw_drought_pct_months_change_p10 = freq[1],
+        raw_drought_pct_months_change_p50 = freq[2],
+        raw_drought_pct_months_change_p90 = freq[3],
+        raw_drought_longest_event_change_p10 = dur[1],
+        raw_drought_longest_event_change_p50 = dur[2],
+        raw_drought_longest_event_change_p90 = dur[3],
+
         # SPEI infinite-value diagnostics. These are QC/severity fields.
         raw_spei_inf_months = total_inf,
         raw_spei_pos_inf_months = total_pos_inf,
@@ -797,6 +975,8 @@ calc_drought_exposure <- function(water_supplies,
     dplyr::as_tibble() |>
     add_standardized_indicators("raw_spei_change", invert = TRUE) |>
     add_standardized_indicators("raw_spei_models_showing_decrease") |>
+    add_standardized_indicators("raw_drought_intensity_change") |>
+    add_standardized_indicators("raw_drought_intensity_models_showing_increase") |>
     dplyr::select(wsd_source_id, park_unit, dplyr::everything())
   
   if (save) {

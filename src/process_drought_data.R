@@ -137,6 +137,9 @@ process_drought_data <- function(water_supplies,
   
   overall_start <- min(hist_input_start, fut_input_start)
   overall_end   <- max(hist_input_end, fut_input_end)
+  # Source dates fall mid-month (e.g. 2065-09-16), so the file filter below
+  # keeps dates before the first day of the month after overall_end.
+  overall_end_next <- seq(overall_end, by = "month", length.out = 2L)[2L]
   
   ws_ids <- unique(water_supplies$wsd_source_id)
   
@@ -265,7 +268,7 @@ process_drought_data <- function(water_supplies,
                       park_unit) |>
         dplyr::filter(wsd_source_id %in% ws_ids,
                       date >= as.character(overall_start),
-                      date <= as.character(overall_end)) |>
+                      date < as.character(overall_end_next)) |>
         dplyr::collect() |>
         data.table::as.data.table() |>
         _[, date := data.table::as.IDate(date)]
