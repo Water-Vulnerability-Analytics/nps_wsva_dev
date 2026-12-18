@@ -91,10 +91,10 @@ terraOptions(progress = 0)
 
 The national SLOSH rasters are LERC-compressed, which the GDAL inside the CRAN
 builds of `terra` and `sf` can't read. A one-time step cuts small windows around
-the supplies with a GDAL that can, for example the conda-forge build
-(`conda create -n wava-gdal -c conda-forge gdal`). Set `WAVA_GDAL_BIN` to its
-`bin` folder if it isn't at the default below. Once the per-supply table is
-cached, that GDAL isn't needed again; delete the cache folder to rebuild it.
+the supplies with a GDAL that can. This only works on Unix systems (macOS and
+Linux); the Setup section of `explore_lecz_slosh_overlap.Rmd` has the steps to
+install it and set `WAVA_GDAL_BIN`. Once the per-supply table is cached, that
+GDAL isn't needed again; delete the cache folder to rebuild it.
 
 ```{r}
 gdal_bin <- Sys.getenv("WAVA_GDAL_BIN", path.expand("~/anaconda3/envs/wava-gdal/bin"))

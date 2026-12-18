@@ -80,10 +80,23 @@ terraOptions(progress = 0)
 ```
 
 The national SLOSH rasters are LERC-compressed, which the GDAL in the CRAN
-builds of `terra` and `sf` can't read, so this uses an external GDAL (the
-conda-forge build, as in `explore_surge_spatial_weight.Rmd`; set
-`WAVA_GDAL_BIN` if it isn't at the default). Once the cache is built that GDAL
-isn't needed again.
+builds of `terra` and `sf` can't read, so this notebook needs a separate GDAL.
+**This setup only works on Unix systems (macOS and Linux), not on Windows.** To
+set it up once, with conda:
+
+1. In a terminal, install it: `conda create -n wava-gdal -c conda-forge gdal`
+2. Find where it went: `conda env list` shows the folder next to `wava-gdal`
+3. In R, before running the notebook, set that folder with `/bin` on the end:
+   `Sys.setenv(WAVA_GDAL_BIN = "/path/to/envs/wava-gdal/bin")`. To keep it for
+   every session, add `WAVA_GDAL_BIN=/path/to/envs/wava-gdal/bin` to
+   `~/.Renviron` and restart R.
+
+Step 3 isn't needed if conda is in `~/anaconda3`, the default here. The first run
+takes 20 to 40 minutes for each of two national maps (Category 3 and 4). The
+results are cached, so later runs don't need this GDAL.
+
+The notebook also needs the `data` link in the repo root (see the README) and
+`nps_wsva_app` cloned next to this repo.
 
 ```{r}
 gdal_bin <- Sys.getenv("WAVA_GDAL_BIN", path.expand("~/anaconda3/envs/wava-gdal/bin"))
