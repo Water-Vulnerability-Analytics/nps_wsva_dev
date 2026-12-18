@@ -29,7 +29,7 @@ period (2021-2050) minus the 1985-2014 baseline, from the same model.
 
 | Option | What it is |
 |---|---|
-| A | Largest change of 3 models (CMCC-CM2-VHR4 left out). The current method. |
+| A | Largest change of 3 models (CMCC-CM2-VHR4 left out). The old method. |
 | B | A × the share of the 3 models that show an increase |
 | C | Largest change of all 4 models × the share of the 4 that show an increase |
 | D | Median change of all 4 models |
@@ -41,7 +41,7 @@ ensemble median because "with such a small ensemble, mean values are easily
 distorted by outliers".
 
 Each option is worked out twice: as an absolute change (metres) and as a percent
-change. In both units, A takes the largest value in that unit. (The current code
+change. In both units, A takes the largest value in that unit. (The old code
 picks the model by percent change and then scores its change in metres; this
 notebook doesn't reproduce that mix.)
 
@@ -458,7 +458,7 @@ including every Pacific station, with a median rise of 0.23 m there against
 about zero for the other three. Because of that, the options differ mainly in
 whose projection they end up reporting:
 
-- **A (the current method)** is mostly EC-Earth3P-HR's projection: it supplies
+- **A (the old method)** is mostly EC-Earth3P-HR's projection: it supplies
   the largest change at 59% of stations. A has a positive change at 92% of
   stations, a picture none of the individual models gives.
 - **B** ranks stations almost the same as A (rho 0.93-0.94). The agreement weight

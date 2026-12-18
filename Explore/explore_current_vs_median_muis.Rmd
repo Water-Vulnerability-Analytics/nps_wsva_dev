@@ -26,10 +26,10 @@ This notebook compares two ways of getting one storm surge change per station
 from the Muis et al. (2023) projections: 10-year return period (RP10) surge,
 SSP5-8.5, change from 1985-2014 to 2021-2050 within each model.
 
-- **Current method** (`calc_storm_surge_exposure()`): leave out CMCC-CM2-VHR4,
-  then take the model with the largest percent change. Its percent change and its
-  change in metres are both reported, so the two current-method maps show the same
-  model at each station.
+- **Current method** (the old `calc_storm_surge_exposure()`, before this change):
+  leave out CMCC-CM2-VHR4, then take the model with the largest percent change.
+  Its percent change and its change in metres are both reported, so the two
+  current-method maps show the same model at each station.
 - **Median of 4**: the median change of all 4 models, worked out separately in
   percent and in metres. With 4 models it is the mean of the middle two.
   `Explore/explore_model_combination_muis.Rmd` compares it with the other options.

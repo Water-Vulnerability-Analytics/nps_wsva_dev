@@ -29,9 +29,9 @@ the second.
 
 **Fixed:** the change is the median of the 4 Muis et al. (2023) models in metres
 (RP10 surge, SSP5-8.5, 2021-2050 minus 1985-2014), taken at the nearest station.
-That is the choice made in `explore_current_vs_median_muis.Rmd`. As in
+That is the choice made in `explore_current_vs_median_muis.Rmd`. As in the old
 `calc_storm_surge_exposure()`, only supplies within 50 km of the NOAA CUSP
-shoreline are scored, and a supply with no station within 50 km gets `NA`.
+shoreline were scored, and a supply with no station within 50 km got `NA`.
 
 **Compared:** six spatial treatments. Each one multiplies the change.
 
@@ -1126,8 +1126,10 @@ point), the same supply either elevation cut picks.
 **Station matching mostly agrees with the map.** The 50 km station cut already
 leaves out the supplies far up estuaries (CHOH, MANA, APPA, RICH, the Hudson and
 Columbia parks), and the map floods none of them. Two EVER supplies are inside
-the Cat 3 extent but 55 km from a station, so they stay `NA`; BICY and EVER
-supplies are often 25 to 50 km from the Gulf station they get.
+the Cat 3 extent but 55 km from a station, so they stayed `NA` here. The final
+method has no station limit, so they now get a value (EVER_WS_007_01 and
+EVER_WS_008_01); BICY and EVER supplies are often 25 to 50 km from the Gulf
+station they get.
 
 **Dry and not modelled look the same.** The rasters code both as 255. Four
 national-map supplies have no wet or levee cell within about 3 km even at Cat 4

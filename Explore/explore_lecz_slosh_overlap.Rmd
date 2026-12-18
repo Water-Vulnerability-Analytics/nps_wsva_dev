@@ -51,7 +51,8 @@ LECZ cell that is wet (Setup).
 
 The storm surge change is fixed as in the other notebook: the median of the 4
 Muis et al. (2023) models in metres at the nearest station within 50 km, with
-decreases set to 0 (as `calc_storm_surge_exposure()` now does).
+decreases set to 0 (as an interim version of `calc_storm_surge_exposure()` did;
+the final one keeps only the last part).
 
 Nothing in the shared data folder is written. The collapsed rasters and park
 cutouts are cached locally (see Setup).
