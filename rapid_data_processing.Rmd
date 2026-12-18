@@ -18,40 +18,40 @@ water_supplies <- get_wsd(rapid = TRUE)
 Create folders if they don't already exist
 
 ```{r}
-if(!dir.exists("data/rapid")) {
-  dir.create("data/rapid")
+if(!dir.exists(npswavacore::wava_data_path("rapid"))) {
+  dir.create(npswavacore::wava_data_path("rapid"))
 }
 
 # folder for park-level data
-if(!dir.exists("data/rapid/park")) {
-  dir.create("data/rapid/park")
+if(!dir.exists(npswavacore::wava_data_path("rapid", "park"))) {
+  dir.create(npswavacore::wava_data_path("rapid", "park"))
 }
 
 # folders for each park code
 walk(sort(parks$UNIT_CODE), function(x){
-  if(!dir.exists(paste0("data/rapid/park", x))) {
-    dir.create(paste0("data/rapid/park", x))
+  if(!dir.exists(paste0(npswavacore::wava_data_path("rapid", "park"), x))) {
+    dir.create(paste0(npswavacore::wava_data_path("rapid", "park"), x))
   }
 })
 
 # folder for conus or US wide data
-if(!dir.exists("data/rapid/all")) {
-  dir.create("data/rapid/all")
+if(!dir.exists(npswavacore::wava_data_path("rapid", "all"))) {
+  dir.create(npswavacore::wava_data_path("rapid", "all"))
 }
 
 # folder for indicators input datasets
-if(!dir.exists("data/rapid/inputs")) {
-  dir.create("data/rapid/inputs")
+if(!dir.exists(npswavacore::wava_data_path("rapid", "inputs"))) {
+  dir.create(npswavacore::wava_data_path("rapid", "inputs"))
 }
 
 # folder for indicator output datasets
-if(!dir.exists("data/rapid/outputs")) {
-  dir.create("data/rapid/outputs")
+if(!dir.exists(npswavacore::wava_data_path("rapid", "outputs"))) {
+  dir.create(npswavacore::wava_data_path("rapid", "outputs"))
 }
 
 # folder for coastal component input datasets
-if(!dir.exists("data/rapid/inputs/coast_comp")) {
-  dir.create("data/rapid/inputs/coast_comp")
+if(!dir.exists(npswavacore::wava_data_path("rapid", "inputs", "coast_comp"))) {
+  dir.create(npswavacore::wava_data_path("rapid", "inputs", "coast_comp"))
 }
 
 
@@ -63,26 +63,26 @@ Combine all Gao et al. files and save final file to feed into `calc_fire_exposur
 
 ```{r}
 # read in input datasets
-pyromes <- st_read("data/all/usfs_fire/Pyromes-RDS-2020-0020/Data/Pyromes_CONUS_20200206.shp") |>
+pyromes <- st_read(npswavacore::wava_data_path("all", "usfs_fire", "Pyromes-RDS-2020-0020", "Data", "Pyromes_CONUS_20200206.shp")) |>
   st_make_valid() |>
   sf::st_transform(4326)
 
 
 # GAO 2021 FIRE PROBABILITY
-crosswalk <- read_csv("data/all/usfs_fire/fire_projections_gao_2021/gcm_crosswalk.csv")
+crosswalk <- read_csv(npswavacore::wava_data_path("all", "usfs_fire", "fire_projections_gao_2021", "gcm_crosswalk.csv"))
 
 # Back-casted GCMs, compared against GridMet. Really just need GridMet.
-fireprob_historic <- read_csv("data/all/usfs_fire/fire_projections_gao_2021/tables3-fireprob-hist.csv")
+fireprob_historic <- read_csv(npswavacore::wava_data_path("all", "usfs_fire", "fire_projections_gao_2021", "tables3-fireprob-hist.csv"))
 
 # Midcentury is defined as the avg. across 2040-2070:
-delta_fireprob <- read_csv("data/all/usfs_fire/fire_projections_gao_2021/tables12-45-midcentury.csv") |>
+delta_fireprob <- read_csv(npswavacore::wava_data_path("all", "usfs_fire", "fire_projections_gao_2021", "tables12-45-midcentury.csv")) |>
   pivot_longer(-PYROME, names_to = "gao") |>
   left_join(crosswalk, by = "gao") |>
   mutate(GCM = paste0(GCM, ".rcp45")) |>
   # do same thing on the 85 CFs, then bind together:
   bind_rows(
     read_csv(
-      "data/all/usfs_fire/fire_projections_gao_2021/tables6-85-midcentury.csv"
+      npswavacore::wava_data_path("all", "usfs_fire", "fire_projections_gao_2021", "tables6-85-midcentury.csv")
     ) |>
       tidyr::pivot_longer(-PYROME, names_to = "gao", values_to = "value") |>
       left_join(crosswalk, by = "gao") |>
@@ -108,9 +108,9 @@ delta_fireprob <- read_csv("data/all/usfs_fire/fire_projections_gao_2021/tables1
 Save files
 
 ```{r}
-write_csv(delta_fireprob, "data/rapid/inputs/fire_probability_change.csv")
+write_csv(delta_fireprob, npswavacore::wava_data_path("rapid", "inputs", "fire_probability_change.csv"))
 
-st_write(pyromes, "data/rapid/inputs/pyromes.gpkg", append = FALSE)
+st_write(pyromes, npswavacore::wava_data_path("rapid", "inputs", "pyromes.gpkg"), append = FALSE)
 ```
 
 # Process LOCA2 Files
@@ -118,7 +118,7 @@ st_write(pyromes, "data/rapid/inputs/pyromes.gpkg", append = FALSE)
 ### Air Temperature
 
 ```{r}
-temperature_data <- list.files("data/all/loca2_mwbm/", full.names = TRUE, pattern = "tasmin|tasmax|lusu|temperature|temp")
+temperature_data <- list.files(npswavacore::wava_data_path("all", "loca2_mwbm"), full.names = TRUE, pattern = "tasmin|tasmax|lusu|temperature|temp")
 
 walk(temperature_data, ~ {
   if (grepl("tasmin", .x, ignore.case = TRUE)) {
@@ -128,7 +128,7 @@ walk(temperature_data, ~ {
                        grab_nearest = TRUE,
                        historical = c("1979-10-01", "2024-12-31"),
                        future = c("2034-10-01", "2100-12-31"),
-                       output_dir = "data/rapid/inputs/loca2_temperature_water_supplies/")
+                       output_dir = npswavacore::wava_data_path("rapid", "inputs", "loca2_temperature_water_supplies"))
   }
   
   if (grepl("tasmax", .x, ignore.case = TRUE)) {
@@ -138,7 +138,7 @@ walk(temperature_data, ~ {
                        grab_nearest = TRUE,
                        historical = c("1979-10-01", "2024-12-31"),
                        future = c("2034-10-01", "2100-12-31"),
-                       output_dir = "data/rapid/inputs/loca2_temperature_water_supplies/")
+                       output_dir = npswavacore::wava_data_path("rapid", "inputs", "loca2_temperature_water_supplies"))
   }
 })
 ```
@@ -146,11 +146,11 @@ walk(temperature_data, ~ {
 ### Runoff
 
 ```{r}
-runoff_data <- list.files("data/all/loca2_mwbm/", full.names = TRUE, pattern = "*runoff")
+runoff_data <- list.files(npswavacore::wava_data_path("all", "loca2_mwbm"), full.names = TRUE, pattern = "*runoff")
 
 # Process all NetCDF files using helper function
 walk(runoff_data, ~process_loca2_mwbm(.x,
-                                      output_dir = "data/rapid/inputs/loca2_runoff_water_supplies/",
+                                      output_dir = npswavacore::wava_data_path("rapid", "inputs", "loca2_runoff_water_supplies"),
                                       water_supplies = water_supplies |> select(park_unit, wsd_source_id),
                                       var = "runoff",
                                       grab_nearest = TRUE,
@@ -163,11 +163,11 @@ walk(runoff_data, ~process_loca2_mwbm(.x,
 ### Precipitation
 
 ```{r}
-precip_data <- grep("livneh", list.files("data/all/loca2_mwbm/", full.names = TRUE, pattern = "pr_|precip|pr."), value = TRUE, invert = TRUE)
+precip_data <- grep("livneh", list.files(npswavacore::wava_data_path("all", "loca2_mwbm"), full.names = TRUE, pattern = "pr_|precip|pr."), value = TRUE, invert = TRUE)
 
 # Process all NetCDF files using helper function
 walk(precip_data, ~try(process_loca2_mwbm(.x,
-                                          output_dir = "data/rapid/inputs/loca2_precipitation_water_supplies/",
+                                          output_dir = npswavacore::wava_data_path("rapid", "inputs", "loca2_precipitation_water_supplies"),
                                           water_supplies = water_supplies |> select(park_unit, wsd_source_id),
                                           var = "pr",
                                           grab_nearest = TRUE,
@@ -180,7 +180,7 @@ walk(precip_data, ~try(process_loca2_mwbm(.x,
 ### Consecutive Dry and Wet Periods and Flood Metrics
 
 ```{r}
-precip_period_data <- list.files("data/all/loca_cmip6_ext_precip_products/",
+precip_period_data <- list.files(npswavacore::wava_data_path("all", "loca_cmip6_ext_precip_products"),
                                  full.names = TRUE,
                                  recursive = TRUE,
                                  pattern = "\\.nc$")
@@ -192,7 +192,7 @@ walk(precip_period_data, ~ process_extreme_precip_data(nc_path = .x,
                                                        # block; the nearest cell with data is 178-181 km away
                                                        # on the Florida mainland, inside the 200 km default.
                                                        grab_nearest = TRUE,
-                                                       output_dir = "data/rapid/inputs/loca_cmip6_precip_periods_water_supplies/",
+                                                       output_dir = npswavacore::wava_data_path("rapid", "inputs", "loca_cmip6_precip_periods_water_supplies"),
                                                        overwrite = TRUE,
                                                        verbose = TRUE))
 ```
@@ -210,7 +210,7 @@ data folder (GDD10 alone is about 9 GB), and each file is deleted once
 processed. Files already processed are skipped without extracting them.
 
 ```{r}
-temp_threshold_archives <- list.files("data/all/loca_cmip6_ext_temperature_products/",
+temp_threshold_archives <- list.files(npswavacore::wava_data_path("all", "loca_cmip6_ext_temperature_products"),
                                       full.names = TRUE,
                                       pattern = "\\.tar\\.gz$")
 
@@ -219,7 +219,7 @@ walk(temp_threshold_archives, ~ process_temp_threshold_metrics(path = .x,
                                                                  select(park_unit, wsd_source_id),
                                                                # So Dry Tortugas gets SFlorida data.
                                                                grab_nearest = TRUE,
-                                                               output_dir = "data/rapid/inputs/loca_cmip6_temp_threshold_water_supplies/",
+                                                               output_dir = npswavacore::wava_data_path("rapid", "inputs", "loca_cmip6_temp_threshold_water_supplies"),
                                                                overwrite = TRUE,
                                                                verbose = TRUE))
 ```
@@ -227,11 +227,11 @@ walk(temp_threshold_archives, ~ process_temp_threshold_metrics(path = .x,
 ### Snow Water Equivalent
 
 ```{r}
-snow_data <- grep("livneh", list.files("data/all/loca2_mwbm/", full.names = TRUE, pattern = "snow"), value = TRUE, invert = TRUE)
+snow_data <- grep("livneh", list.files(npswavacore::wava_data_path("all", "loca2_mwbm"), full.names = TRUE, pattern = "snow"), value = TRUE, invert = TRUE)
 
 # Process all NetCDF files using helper function
 walk(snow_data, ~process_loca2_mwbm(.x,
-                                    output_dir = "data/rapid/inputs/loca2_swe_water_supplies/",
+                                    output_dir = npswavacore::wava_data_path("rapid", "inputs", "loca2_swe_water_supplies"),
                                     water_supplies = water_supplies |> select(park_unit, wsd_source_id),
                                     var = "swe",
                                     grab_nearest = TRUE,
@@ -244,11 +244,11 @@ walk(snow_data, ~process_loca2_mwbm(.x,
 ### PET
 
 ```{r}
-pet_data <- list.files("data/all/loca2_mwbm/", full.names = TRUE, pattern = "pet_")
+pet_data <- list.files(npswavacore::wava_data_path("all", "loca2_mwbm"), full.names = TRUE, pattern = "pet_")
 
 # Process all NetCDF files using helper function
 walk(pet_data, ~process_loca2_mwbm(.x,
-                                   output_dir = "data/rapid/inputs/loca2_pet_water_supplies/",
+                                   output_dir = npswavacore::wava_data_path("rapid", "inputs", "loca2_pet_water_supplies"),
                                    water_supplies = water_supplies |> select(park_unit, wsd_source_id),
                                    var = "pet",
                                    grab_nearest = TRUE,
@@ -261,12 +261,12 @@ walk(pet_data, ~process_loca2_mwbm(.x,
 ### Actual Evapotranspiration
 
 ```{r}
-aet_data <- list.files("data/all/loca2_mwbm/",
+aet_data <- list.files(npswavacore::wava_data_path("all", "loca2_mwbm"),
                        full.names = TRUE,
                        pattern = "aet_MWBM")
 
 walk(aet_data, ~process_loca2_mwbm(.x,
-                                   output_dir = "data/rapid/inputs/loca2_aet_water_supplies/",
+                                   output_dir = npswavacore::wava_data_path("rapid", "inputs", "loca2_aet_water_supplies"),
                                    water_supplies = water_supplies |> select(park_unit, wsd_source_id),
                                    var = "aet",
                                    grab_nearest = TRUE,
@@ -277,12 +277,12 @@ walk(aet_data, ~process_loca2_mwbm(.x,
 ### Soil-Water Storage
 
 ```{r}
-stor_data <- list.files("data/all/loca2_mwbm/",
+stor_data <- list.files(npswavacore::wava_data_path("all", "loca2_mwbm"),
                         full.names = TRUE,
                         pattern = "stor_MWBM")
 
 walk(stor_data, ~process_loca2_mwbm(.x,
-                                    output_dir = "data/rapid/inputs/loca2_stor_water_supplies/",
+                                    output_dir = npswavacore::wava_data_path("rapid", "inputs", "loca2_stor_water_supplies"),
                                     water_supplies = water_supplies |> select(park_unit, wsd_source_id),
                                     var = "stor",
                                     grab_nearest = TRUE,
@@ -296,13 +296,13 @@ Aggregates the gridded data above to single monthly value for each water supply 
 
 ```{r}
 process_drought_data(water_supplies,
-                     precip_data = "data/rapid/inputs/loca2_precipitation_water_supplies/",
-                     pet_data = "data/rapid/inputs/loca2_pet_water_supplies/",
+                     precip_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_precipitation_water_supplies"),
+                     pet_data = npswavacore::wava_data_path("rapid", "inputs", "loca2_pet_water_supplies"),
                      hindcast = TRUE,
                      historical = c("1979", "2014"),
                      future = c("2015", "2065"),
                      water_year = TRUE,
-                     output_dir = "data/rapid/inputs/",
+                     output_dir = npswavacore::wava_data_path("rapid", "inputs"),
                      verbose = TRUE)
 
 ```
@@ -312,11 +312,11 @@ process_drought_data(water_supplies,
 ```{r}
 process_coastal_geometry(
   water_supplies = water_supplies,
-  cusp_dir_path = here("data", "all", "coast_comp_data", "NOAA_CUSP"),
+  cusp_dir_path = npswavacore::wava_data_path("all", "coast_comp_data", "NOAA_CUSP"),
   ncpu = 6,
   max_coast_dist_m = 50000,
   save = TRUE,
-  output_dir = here("data", "rapid", "inputs", "coast_comp"),
+  output_dir = npswavacore::wava_data_path("rapid", "inputs", "coast_comp"),
   verbose = TRUE
 )
 ```
@@ -325,10 +325,10 @@ process_coastal_geometry(
 
 ```{r}
 inundation_data <- process_inundation_data(
-  coast_dir_path = here("data", "all", "coast_comp_data"), 
+  coast_dir_path = npswavacore::wava_data_path("all", "coast_comp_data"), 
   water_supplies = water_supplies, 
   save           = TRUE, 
-  output_dir     = here("data", "rapid", "inputs", "coast_comp"))
+  output_dir     = npswavacore::wava_data_path("rapid", "inputs", "coast_comp"))
 # took under 5 minutes
 ```
 
@@ -336,18 +336,38 @@ inundation_data <- process_inundation_data(
 
 ```{r}
 process_swi_data(
-  data_path  = here("data", "all", "coast_comp_data", "adams_swi_2024", "data", "output_data.txt"),
+  data_path  = npswavacore::wava_data_path("all", "coast_comp_data", "adams_swi_2024", "data", "output_data.txt"),
   save       = TRUE,
-  output_dir = here("data", "rapid", "inputs", "swi")
+  output_dir = npswavacore::wava_data_path("rapid", "inputs", "swi")
 )
 ```
 
 # Process Storm Surge Exposure Data
 
 ```{r}
-process_storm_surge_data(data_dir = here("data", "all", "coast_comp_data", "storm_surge_muis_2023_RP10"),
+process_storm_surge_data(data_dir = npswavacore::wava_data_path("all", "coast_comp_data", "storm_surge_muis_2023_RP10"),
                          save = TRUE,
-                         output_dir = here("data", "rapid", "inputs", "storm_surge"))
+                         output_dir = npswavacore::wava_data_path("rapid", "inputs", "storm_surge"))
+```
+
+The national NHC SLOSH storm surge maps are LERC-compressed, which the GDAL inside
+`terra` and `sf` can't read. This rewrites the Cat 3 map with DEFLATE.
+See `src/process_slosh_data.R`.
+
+**Already done for the current maps (version 4, June 2026):** the converted
+Category 3 map is in the shared folder, `rapid/inputs/storm_surge/slosh/`, so this
+chunk skips it and you don't need to set anything up. It only needs converting
+again when NHC releases a new version. Update `slosh_dir` to the new maps' folder
+and set `overwrite = TRUE`. That takes about 2 minutes and needs a separate GDAL,
+on macOS or Linux: see the setup steps in `Explore/explore_lecz_slosh_overlap.Rmd`,
+and set `WAVA_GDAL_BIN` even if conda is in `~/anaconda3`.
+
+```{r}
+process_slosh_data(slosh_dir = npswavacore::wava_data_path("all", "coast_comp_data",
+                                    "NHC National Storm Surge Risk Maps",
+                                    "US_SLOSH_MOM_Inundation_v4_20260617"),
+                   categories = 3,
+                   output_dir = npswavacore::wava_data_path("rapid", "inputs", "storm_surge", "slosh"))
 ```
 
 # Process Groundwater Depth Data
@@ -359,7 +379,7 @@ to `data/all/groundwater_sensitivity/`.
 ```{r}
 process_groundwater_depth(water_supplies = water_supplies,
                           save = TRUE,
-                          output_dir = "data/rapid/inputs/groundwater_depth/")
+                          output_dir = npswavacore::wava_data_path("rapid", "inputs", "groundwater_depth"))
 ```
 
 
@@ -368,12 +388,12 @@ process_groundwater_depth(water_supplies = water_supplies,
 ```{r}
 process_waterrightsindicator_data(
   water_supplies,
-  gdb_path   = here("data", "all", "aqueduct_v4",
+  gdb_path   = npswavacore::wava_data_path("all", "aqueduct_v4",
                     "Aqueduct40_waterrisk_download_Y2023M07D05", "GDB",
                     "Aq40_Y2023D07M05.gdb"),
   save_intermediate = TRUE,
   save       = TRUE,
-  output_dir = here("data", "rapid", "inputs", "WaterRightsIndicator"),
+  output_dir = npswavacore::wava_data_path("rapid", "inputs", "WaterRightsIndicator"),
   verbose    = TRUE) 
 ```
 ```

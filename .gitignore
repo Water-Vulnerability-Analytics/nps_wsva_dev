@@ -9,3 +9,4 @@ docs
 tests/testthat/fixtures/golden/
 tests/testthat/_snaps/**/*.new.*
 .positai
+*.html

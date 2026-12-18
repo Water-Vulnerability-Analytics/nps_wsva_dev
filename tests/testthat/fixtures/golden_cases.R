@@ -20,6 +20,12 @@
 #   failed inside a function that carries on anyway, so golden_run() turns it
 #   into an error: a service that is down is an error, not a pass or a
 #   mismatch.
+# `baseline`: optional, where the golden file comes from. "old" (the
+#   default): the old code at the pinned commit, written by make_golden.R.
+#   "nps_wsva_dev": this repo's own src/, written by make_golden_current.R,
+#   for a function whose method the team changed on purpose, so the old code
+#   can no longer be the reference (decision 60; npswavacore calls its
+#   equivalent "package"). `args` only has to work with the new function.
 #
 # Not covered (see README.md): process_groundwater_depth() and
 # process_inundation_data().
@@ -125,6 +131,12 @@ golden_cases <- local({
   wbd_gdb <- file.path("all", "WBD_National_GDB.gdb")
   storm_surge_gpkg <- inputs_dir("storm_surge",
                                  "storm_surge_RP10_muis_2023.gpkg")
+  slosh_cat3_tif <- inputs_dir("storm_surge", "slosh",
+                               "us_Category3_MOM_Inundation_HIGH.tif")
+  slosh_socal_cat2_tif <- file.path(
+    "all", "coast_comp_data", "NHC National Storm Surge Risk Maps",
+    "Southern_California_SLOSH_MOM_Inundation_v3",
+    "scp_Category2_MOM_Inundation_HIGH.tif")
   whp_dir <- file.path("all", "usfs_fire", "whp2023_GeoTIF")
   # The inundation tiles the two coastal parks use (PORE: CA_SFBay, CAHA:
   # NC_Middle2), not the whole 3.7 GB folder
@@ -219,22 +231,20 @@ golden_cases <- local({
          ),
          needs = "data",
          reads = inputs_dir("groundwater_depth", "wtd_all_sites.csv")),
+    # Method changed (2026-12): map test, 75th percentile, no weight. The old
+    # code can't make it, so it is baselined on this repo.
     list(id = "calc_storm_surge_exposure",
          fun = "calc_storm_surge_exposure",
          args = function(inputs) list(
            water_supplies = inputs$ws,
-           storm_surge_stations = golden_data_path(storm_surge_gpkg)
+           storm_surge_stations = golden_data_path(storm_surge_gpkg),
+           slosh_cat3 = golden_data_path(slosh_cat3_tif),
+           slosh_socal_cat2 = golden_data_path(slosh_socal_cat2_tif)
          ),
          needs = "data",
-         reads = c(storm_surge_gpkg, coast_csv)),
-    list(id = "calc_storm_surge_sensitivity",
-         fun = "calc_storm_surge_sensitivity",
-         args = function(inputs) list(
-           water_supplies = inputs$ws,
-           storm_surge_stations = golden_data_path(storm_surge_gpkg)
-         ),
-         needs = "data",
-         reads = c(storm_surge_gpkg, coast_csv)),
+         reads = c(storm_surge_gpkg, slosh_cat3_tif, slosh_socal_cat2_tif,
+                   coast_csv),
+         baseline = "nps_wsva_dev"),
     list(id = "calc_swi_exposure",
          fun = "calc_swi_exposure",
          args = function(inputs) list(water_supplies = inputs$ws),
@@ -537,6 +547,11 @@ golden_run <- function(case, inputs) {
   value
 }
 
+# Where a case's golden file comes from: "old" or "nps_wsva_dev"
+golden_baseline <- function(case) {
+  if (is.null(case$baseline)) "old" else case$baseline
+}
+
 # Files and folders in the shared data folder that the "data" cases read.
 # make_golden.R records their checksums, and test-golden.R reports it when one
 # has changed.
@@ -557,7 +572,7 @@ golden_checksum <- function(path) {
 # instead of silently dropping a skip.
 local({
   fields <- c("id", "fun", "args", "needs", "reads", "downloads", "keep",
-              "stop_on")
+              "stop_on", "baseline")
   for (case in golden_cases) {
     id <- if (is.character(case$id) && length(case$id) == 1) case$id else "?"
     bad <- function(...) stop("golden case ", id, ": ", ..., call. = FALSE)
@@ -590,6 +605,11 @@ local({
     if (!is.null(case$stop_on) &&
         !(is.character(case$stop_on) && length(case$stop_on) == 1)) {
       bad("`stop_on` must be one pattern")
+    }
+    if (!is.null(case$baseline) &&
+        !identical(case$baseline, "old") &&
+        !identical(case$baseline, "nps_wsva_dev")) {
+      bad("`baseline` must be \"old\" or \"nps_wsva_dev\"")
     }
   }
   ids <- vapply(golden_cases, function(case) case$id, character(1))

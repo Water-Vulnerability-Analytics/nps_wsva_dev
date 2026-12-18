@@ -44,9 +44,9 @@ following the Euclidean distance framework of
 
 ```{r paths-helpers}
 # All paths are relative to project root (set in the setup chunk)
-dir_out <- "data/rapid/outputs"   # date-stamped indicator outputs
+dir_out <- npswavacore::wava_data_path("rapid", "outputs")   # date-stamped indicator outputs
 dir_app <- "../nps_wsva_app/app_data"   # what the app reads (a clone of nps_wsva_app next to this repo)
-dir_int <- "data/rapid"           # intermediate / archive products
+dir_int <- npswavacore::wava_data_path("rapid")           # intermediate / archive products
 
 dir.create(dir_app, recursive = TRUE, showWarnings = FALSE)
 
@@ -125,7 +125,7 @@ indicator_registry <- tribble(
   # Sea level rise
   "exp_inundation_slr",                   "raw_pct_point_change",                         "inundation_exposure",                 "Exposure",    "Sea Level Rise",
   "exp_swi",                              "raw_swi_migration",                            "swi_exposure",                        "Exposure",    "Sea Level Rise",
-  "exp_storm_surge",                      "raw_surge_change_max",                         "storm_surge_exposure",                "Exposure",    "Sea Level Rise",
+  "exp_storm_surge",                      "raw_surge_change_m",                           "storm_surge_exposure",                "Exposure",    "Sea Level Rise",
 
   # Fire
   "exp_fire_prob_change",                 "raw_fire_prob_change_p90",                     "fire_exposure",                       "Exposure",    "Wildfire",
@@ -339,7 +339,7 @@ have `NA` doctrine fields by design.
 > administration.*
 
 ```{r water-rights-state}
-water_law <- read_excel("data/all/CONUS States_SW-GW_WaterManagement.xlsx",
+water_law <- read_excel(npswavacore::wava_data_path("all", "CONUS States_SW-GW_WaterManagement.xlsx"),
                         sheet = "List") |>
   rename(state_name = State)
 

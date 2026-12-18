@@ -1,5 +1,5 @@
 ---
-title: "Storm Surge Exposure & Sensitivity"
+title: "Storm Surge Exposure"
 author: "NPS Water Vulnerability"
 date: "`r Sys.Date()`"
 output:
@@ -12,756 +12,629 @@ editor_options:
     wrap: 80
 ---
 
-This notebook checks the storm surge exposure and sensitivity indicators and
-the choices behind `calc_storm_surge_exposure()` and
-`calc_storm_surge_sensitivity()`. The source data is the Muis et al. (2023)
-CMIP6 storm surge dataset at the 10-year return period (RP10), with 4
-HighResMIP models kept separate through preprocessing.
+This notebook shows the storm surge exposure indicator as
+`calc_storm_surge_exposure()` computes it, and how it compares with the method it
+replaced. The method was agreed with the team in December 2026. The analyses
+behind each choice are in:
 
-Exposure is the worst-case projected percent change at the nearest coastal
-station, with CMCC-CM2-VHR4 excluded. Sensitivity is the 4-model mean
-reference-period (1985-2014) surge level. Both are discounted by a joint
-distance-to-coast and low-elevation weight. The sections below work through
-each of those choices.
+- `explore_model_combination_muis.Rmd` and `explore_current_vs_median_muis.Rmd`:
+  how to combine the 4 models, and metres vs. percent change;
+- `explore_surge_spatial_weight.Rmd`: the exposure test and the weights;
+- `explore_lecz_slosh_overlap.Rmd`: the LECZ vs. the Category 3 map, and the
+  fallback where there's no map.
 
-The correlation work at the end (Spearman heatmap, flagged pairs, jackknife by
-dropping one indicator) follows the pattern in Caitlin's
-`Explore/vulnerability_sensitivity_analysis.Rmd`, applied here at the
-coastal-component level rather than across the full vulnerability index.
+# The method
 
-# Design rationale
+The indicator answers two questions in turn.
 
-This section explains why `calc_storm_surge_exposure()` and
-`calc_storm_surge_sensitivity()` are built the way they are. The function
-docstrings are kept short and point here. Each choice is worked through in the
-sections further down.
+**1. Can a storm surge reach the supply?** Yes or no, from the NHC National Storm
+Surge Risk Maps (SLOSH):
 
-## Both indicators use RP10, not RP100
+| Where | Exposed if |
+|---|---|
+| Atlantic and Gulf (national map) | the cell under the supply is wet in the Category 3 map |
+| Southern California (its own map, Category 1 and 2 only) | a Category 2 cell within 100 m is wet |
+| Rest of the Pacific (no map), and places the national map doesn't model (Dry Tortugas) | the supply is at or below 5 m and within 5 km of the shoreline |
 
-Earlier versions of these indicators used the 100-year return period (RP100).
-Both now use the 10-year return period (RP10). The Muis et al. (2023) return
-levels come from an extreme-value fit to roughly 30-year simulated
-water-level epochs, and a 30-year sample supports an RP10 estimate far better
-than an RP100 one: RP100 uncertainty is large and is worst in
-tropical-cyclone-prone regions, which is exactly the Gulf and Atlantic coast
-where most of the coastal parks are. The paper itself leads with RP10 and
-puts RP100 in supplementary material for the same reason. RP10 also keeps us
-from re-deriving our own extreme-value fit. The CMCC-CM2-VHR4 bias, the
-low-baseline sensitivity of percent change, and the Pacific-vs-Gulf/Atlantic
-split all still show up at RP10, just at a smaller magnitude than at RP100.
+The national map codes dry and unmodelled cells the same way, so a supply counts
+as unmodelled if the Category 3 map has no wet or levee cell within about 3 km.
 
-## Exposure uses the worst-case model, with CMCC-CM2-VHR4 excluded
+The SLOSH maps already account for ground elevation and for whether water can reach a
+place, which a distance and elevation weight can't. The Category 3 storm is the
+design storm of the NPS Coastal Hazards protocol (Peek et al. 2022). There's no
+distance limit and no weighting by the distance to coast. If a site falls inside
+any of these boundaries, it is assigned the value from its nearest storm surge
+station, without any weighting.
 
-Exposure is meant to capture the largest projected change at each station, so
-we take the worst case across the 4 models rather than an average. The worst
-case is the largest percent change from the reference period to the future
-period. We use percent change rather than absolute change because the 4
-models disagree on both the reference-period surge level and the future
-level at the same station, so a change in metres is not comparable across
-them; a percent change puts each model's projection on its own baseline.
-Taking the worst case rather than the ensemble mean is also consistent with
-the other rapid indicators, which pull the 90th-percentile model rather than
-the multi-model mean.
+**2. How much will the 10-year surge change there?** The change from 1985–2014 to
+2021–2050 (SSP5-8.5) at the nearest Muis et al. (2023) station, in metres:
 
-CMCC-CM2-VHR4 is left out of that pool. Muis et al. (2023) flag it as their
-most biased model at RP100 (0.14 m mean bias), and it is biased high at RP10
-too. Across all CONUS stations its median percent change is +23.4%, against
--0.5% to +2.5% for the other three models, and its max is +182.5% against 28
-to 46% for the rest. The bias is worst on the Pacific coast, where the
-reference surge level is low so a fixed bias turns into a large percent change.
-Keeping CMCC in and switching to a mean of all 4 models breaks the ranking.
-The rank correlation against current production drops to about 0.21.
+- the **75th percentile of the 4 models**, taken as the second-highest model's
+  change. It is a high-end value that the single highest model never sets, so
+  CMCC-CM2-VHR4, which runs high, stays in without driving the result;
+- **no distance or elevation weight**: the map test decides whether
+  surge can reach the supply;
+- a **decrease is set to 0**: the supply is exposed, but no worsening is
+  projected. This is done so that sites with no or decreasing changes to storm
+  surge are assigned no risk. Previously, decreases stayed negative, so with
+  min-max normalization a supply with no change scored about 0.08 instead of 0,
+  and all but the largest decrease also scored above 0. Now any site that gets
+  assigned storm surge change equal to or less than 0 gets assigned no risk.
 
-## Sensitivity uses the 4-model mean, with no model excluded
+Supplies that aren't exposed get `NA`: "not exposed" is not the same as "exposed,
+with no projected worsening". The other coastal exposure indicators also use `NA`
+this way. The distinction is only in the data: the app skips `NA`s when it
+combines indicators, so `NA` and 0 both add nothing to a supply's score.
 
-The reference period (1985-2014) is a fixed historical window that has already
-happened. There is no future worst case to worry about here, only the
-estimation error each model has around the one real historical value, and a
-multi-model mean averages those errors out. We did not use the max
-reference-period level because the models it picks do not line up with the
-models the exposure worst case picks. Using different models for sensitivity
-and exposure seems more wrong than using the mean for sensitivity and the max
-for exposure.
+**What it doesn't measure.** This dataset is the change in the ~10-year surge level only. Not
+sea-level rise, waves, or flood depth: no product yet routes the Muis surge onto
+land. The 30-year model runs under-sample hurricanes, so hurricane surge is
+under-represented, most on the Gulf and southern Atlantic coasts. The projected
+changes are small (a few centimetres) against model uncertainty, which the paper
+also says; this is a screening indicator for comparing supplies nationally.
 
-We do not exclude CMCC-CM2-VHR4 from the sensitivity mean. Its bias shows up in
-the future-vs-reference change, not in the reference level itself, so it does
-not pull the mean the way it would for exposure.
-
-## Both indicators are weighted by distance to the coast and by elevation
-
-The raw surge value comes from the nearest offshore Muis station, assigned by a
-nearest-neighbor join. It is a stand-in for conditions at the water supply, not
-a measurement there, so we discount it by how close the water supply actually
-is to the coast and how low its elevation is. The weight is
-`sqrt((dist_weight^2 + elev_weight^2) / 2)`. The elevation term is anchored to
-the 10 m Low Elevation Coastal Zone threshold (McGranahan et al. 2007) rather
-than the highest site elevation in the data, so the scale does not shift when
-the set of water supplies changes.
-
-We use an RMS blend so one term can partly make up for the other. An earlier
-version multiplied the two weights together, which zeroed out 180 of 347
-sites, including many that were well within 250 m of the coast.
-
-The distance-to-coast term is a stand-in until the LECZ dataset can be
-brought in directly. Right now the horizontal weight is a fixed 50 km linear
-ramp; once the LECZ layer is available, the same 10 m coastal-zone definition
-that anchors the elevation term can anchor the horizontal distance term as
-well, so both halves of the weight use one consistent coastal-zone
-definition.
+**RP10, not RP100.** The return levels are an extreme-value fit to roughly 30
+years of simulation, which supports a 10-year level far better than a 100-year
+one. The paper leads with RP10 for the same reason.
 
 # Setup
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+knitr::opts_knit$set(root.dir = here::here())
 ```
+
+Data paths come from `npswavacore::wava_data_path()`, so the notebook reads the
+data folder set by the `wava.data_dir` option or the `WAVA_DATA_DIR` environment
+variable, or the repo's `data` link if neither is set.
 
 ```{r}
 source("setup.R")
-mapviewOptions(fgb = FALSE)
 
-EXPOSURE_COLOR    <- "#5B8C6E"
-SENSITIVITY_COLOR <- "#7C6FAD"
-pal <- colorRampPalette(c("green", "yellow", "red"))
+stations_path <- npswavacore::wava_data_path("rapid", "inputs", "storm_surge",
+                                             "storm_surge_RP10_muis_2023.gpkg")
+slosh_cat3_path <- npswavacore::wava_data_path("rapid", "inputs", "storm_surge", "slosh",
+                                               "us_Category3_MOM_Inundation_HIGH.tif")
+slosh_socal_cat2_path <- npswavacore::wava_data_path(
+  "all", "coast_comp_data", "NHC National Storm Surge Risk Maps",
+  "Southern_California_SLOSH_MOM_Inundation_v3", "scp_Category2_MOM_Inundation_HIGH.tif")
+coast_geometry_path <- npswavacore::wava_data_path("rapid", "inputs", "coast_comp",
+                                                   "coastal_site_geometry.csv")
+cusp_dir <- npswavacore::wava_data_path("all", "coast_comp_data", "NOAA_CUSP")
 
-minmax_norm <- function(x) {
-  x <- as.numeric(x)
-  rng <- range(x, na.rm = TRUE)
-  if (!is.finite(rng[1]) || rng[2] == rng[1]) return(rep(NA_real_, length(x)))
-  (x - rng[1]) / (rng[2] - rng[1])
+coast_region <- function(lon, lat) {
+  case_when(
+    lon < -115 ~ "Pacific",
+    lat < 31 & (lon < -82 | (lon < -80.9 & lat < 27)) ~ "Gulf",
+    TRUE ~ "Atlantic"
+  )
 }
 
-# Slopegraph of percentile rank under two methods. One line per water supply,
-# left point = rank under method a, right point = rank under method b, colored
-# by whether the site moved up, down, or held (within 2 points).
-rank_slopegraph <- function(df, rank_a, rank_b, label_a, label_b, title) {
-  d <- df %>%
-    dplyr::mutate(.a = {{ rank_a }}, .b = {{ rank_b }}) %>%
-    dplyr::filter(!is.na(.a), !is.na(.b)) %>%
-    dplyr::mutate(
-      direction = dplyr::case_when(.b - .a > 2 ~ "moved up",
-                                   .b - .a < -2 ~ "moved down",
-                                   TRUE ~ "held"),
-      tip = paste0(wsd_source_id, "<br>", park_name,
-                   "<br>", label_a, ": ", round(.a, 1),
-                   "<br>", label_b, ": ", round(.b, 1))
-    )
+# One colour per exposure rule, used for the map layers and the histogram
+rule_levels <- c("National map (Category 3)",
+                 "Southern California map (Category 2)",
+                 "No map (5 m and 5 km)")
+rule_colours <- setNames(c("#1f78b4", "#6a3d9a", "#1b9e77"), rule_levels)
 
-  long <- dplyr::bind_rows(
-    d %>% dplyr::transmute(wsd_source_id, direction, tip, x = label_a, rank = .a),
-    d %>% dplyr::transmute(wsd_source_id, direction, tip, x = label_b, rank = .b)
-  ) %>%
-    dplyr::mutate(x = factor(x, levels = c(label_a, label_b)))
-
-  p <- ggplot(long, aes(x, rank, group = wsd_source_id, color = direction, text = tip)) +
-    geom_line(alpha = 0.4) +
-    geom_point(size = 1, alpha = 0.6) +
-    scale_color_manual(values = c("moved up" = "#B2182B", "moved down" = "#2166AC", "held" = "grey70")) +
-    theme_minimal(base_size = 11) +
-    labs(title = title, x = NULL, y = "Percentile rank", color = NULL)
-
-  plotly::ggplotly(p, tooltip = "text")
-}
+# The change: grey where not exposed (NA), black to yellow to red
+change_ramp <- c("black", "yellow", "red")
 ```
 
-# Load data
-
-```{r}
+```{r, results = "hide"}
 water_supplies <- get_wsd(rapid = TRUE)
 
-storm_surge_stations_path <- here("data", "rapid", "inputs", "storm_surge", "storm_surge_RP10_muis_2023.gpkg")
-coast_geometry_path <- here("data", "rapid", "inputs", "coast_comp", "coastal_site_geometry.csv")
-
-# Last exposure output before this round of changes (pre-RMS weighting, RP100,
-# no CMCC exclusion, worst-case by absolute change). Used only for the
-# old-vs-new exposure comparison; that comparison bundles several changes at
-# once. Because it kept all 4 models, it also serves as the "with CMCC" side
-# of the exclusion; the per-model distribution behind the exclusion is in
-# "Why CMCC-CM2-VHR4 is excluded".
-old_exposure <- readr::read_csv(
-  here("data", "rapid", "outputs", "storm_surge_exposure_2026-08-13.csv"),
-  show_col_types = FALSE
-)
-
-# Other coastal-component indicators, most recent saved output of each
-swi_exposure <- readr::read_csv(
-  here("data", "rapid", "outputs", "swi_exposure_2026-08-13.csv"),
-  show_col_types = FALSE
-)
-
-inundation_exposure <- readr::read_csv(
-  here("data", "rapid", "outputs", "inundation_exposure_2026-08-13.csv"),
-  show_col_types = FALSE
-) %>%
-  filter(buffer_km == 4)
-
-# SLR-inundation sensitivity is the percent of the 4 km buffer already
-# inundated at the reference tide level (raw_coverage_pct_ref from
-# calc_inundation_exposure). This is the same value the app feeds into
-# sen_inundation_current / factor_sen_slr (see vulnerability_index_calculation.Rmd),
-# not the deprecated distance-to-CUSP-shoreline sensitivity.
-```
-
-```{r}
-# Current production exposure and sensitivity, computed live from the
-# processed RP10 station gpkg (not the raw NetCDFs), so this is fast.
-new_exposure <- calc_storm_surge_exposure(
+surge <- calc_storm_surge_exposure(
   water_supplies = water_supplies,
-  storm_surge_stations = storm_surge_stations_path,
+  storm_surge_stations = stations_path,
+  slosh_cat3 = slosh_cat3_path,
+  slosh_socal_cat2 = slosh_socal_cat2_path,
   coast_geometry = coast_geometry_path,
   save = FALSE,
   verbose = FALSE
 )
 
-new_sensitivity <- calc_storm_surge_sensitivity(
-  water_supplies = water_supplies,
-  storm_surge_stations = storm_surge_stations_path,
-  coast_geometry = coast_geometry_path,
-  save = FALSE,
-  verbose = FALSE
-)
-
-# GRSA_WS_001_01 / GRSA_WS_002_01 are known duplicate wsd_source_id values in
-# the source Excel database; dedupe so
-# downstream joins stay one row per water supply. ncdf4::ncvar_get() also tags
-# values with a leftover "array"/dim attribute that breaks mapview() and
-# case_when(); as.numeric() strips it. Repeat both after every live calc call.
-new_exposure <- new_exposure %>%
-  distinct(wsd_source_id, .keep_all = TRUE) %>%
-  mutate(across(where(is.numeric), as.numeric))
-
-new_sensitivity <- new_sensitivity %>%
-  distinct(wsd_source_id, .keep_all = TRUE) %>%
-  mutate(across(where(is.numeric), as.numeric))
-```
-
-# TLDR
-
-Current production storm surge exposure and sensitivity, and how the two
-relate to each other. The design choices behind them:
-
-| Choice | Effect |
-|---|---|
-| Both indicators use RP10, not RP100 | The Muis (2023) return levels are an extreme-value fit to ~30-year epochs, so RP10 is well supported where RP100 is highly uncertain, worst in the hurricane-prone Gulf and Atlantic. The paper leads with RP10 for the same reason. |
-| Exposure is the worst-case model by percent change | Percent change rather than absolute change, because the models disagree on both the reference-period and the future surge level at a station, so a change in metres is not comparable across them. Worst-case rather than the ensemble mean keeps the largest projected relative change instead of smoothing it out. |
-| CMCC-CM2-VHR4 is excluded from the exposure pool | Drops a nationally biased-high model that otherwise wins worst-case almost everywhere once the criterion is percent change. |
-| Sensitivity is the 4-model mean of the reference level | The reference period already happened, so there is no future worst case, only per-model estimation error, which a mean averages down. |
-| RMS distance + elevation weight, elevation capped at 10 m | Discounts the offshore station value by how coastal and how low the water supply is. RMS lets one term partly cover for the other so the elevation cap does not zero out sites right on the coast. |
-
-## Combined exposure and sensitivity
-
-```{r}
-tldr_exp_sen <- new_exposure %>%
-  select(wsd_source_id, park_unit, park_name, norm_exposure = norm_surge_pct_change_max) %>%
-  inner_join(
-    new_sensitivity %>% select(wsd_source_id, norm_sensitivity = norm_surge_reference_m),
-    by = "wsd_source_id"
-  ) %>%
-  filter(!is.na(norm_exposure), !is.na(norm_sensitivity)) %>%
-  mutate(combined_raw = sqrt(norm_exposure^2 + norm_sensitivity^2),
-         combined_norm = minmax_norm(combined_raw))
-
-tldr_combined_sf <- water_supplies %>%
-  select(wsd_source_id) %>%
-  inner_join(tldr_exp_sen, by = "wsd_source_id")
-
-mapview(tldr_combined_sf, zcol = "combined_norm", col.regions = pal,
-        layer.name = "Exposure + sensitivity, combined (norm)")
-```
-
-The combined score is the Euclidean distance of the two normalized indicators,
-re-normalized 0-1. Exposure and sensitivity are only weakly correlated (see
-"Correlation between exposure and sensitivity" below), so combining them keeps
-information that either one alone would miss.
-
-# Updated storm surge exposure
-
-Previous exposure output against current production. The previous output
-predates the RMS weighting, used RP100, kept all 4 models, and picked the
-worst case by absolute change rather than percent change, so this comparison
-bundles several changes at once. Because the previous output kept all 4
-models, the CMCC-CM2-VHR4 exclusion is one of the changes folded in here; the
-per-model percent-change distributions that motivate that exclusion are in
-"What if CMCC-CM2-VHR4 is excluded" below. Shown as normalized score and
-percentile rank, so neither scale is left implicit.
-
-```{r}
-old_sf <- water_supplies %>%
-  select(wsd_source_id) %>%
-  inner_join(old_exposure, by = "wsd_source_id") %>%
-  filter(!is.na(norm_surge_pct_change_max))
-
-new_sf <- water_supplies %>%
-  select(wsd_source_id) %>%
-  inner_join(new_exposure, by = "wsd_source_id") %>%
-  filter(!is.na(norm_surge_pct_change_max))
-
-old_popup <- leafpop::popupTable(st_drop_geometry(old_sf) %>%
-                                    select(wsd_source_id, park_name,
-                                           raw_surge_pct_change_max,
-                                           norm_surge_pct_change_max,
-                                           rank_surge_pct_change_max))
-
-new_popup <- leafpop::popupTable(st_drop_geometry(new_sf) %>%
-                                    select(wsd_source_id, park_name,
-                                           raw_surge_pct_change_max,
-                                           norm_surge_pct_change_max,
-                                           rank_surge_pct_change_max))
-
-m_old_norm <- mapview(old_sf, zcol = "norm_surge_pct_change_max", col.regions = pal,
-                      layer.name = "Previous exposure, norm", popup = old_popup)
-
-m_new_norm <- mapview(new_sf, zcol = "norm_surge_pct_change_max", col.regions = pal,
-                      layer.name = "Current exposure, norm", popup = new_popup)
-
-m_old_rank <- mapview(old_sf, zcol = "rank_surge_pct_change_max", col.regions = pal,
-                      layer.name = "Previous exposure, rank", popup = old_popup)
-
-m_new_rank <- mapview(new_sf, zcol = "rank_surge_pct_change_max", col.regions = pal,
-                      layer.name = "Current exposure, rank", popup = new_popup)
-
-leafsync::sync(m_old_norm, m_new_norm, m_old_rank, m_new_rank, ncol = 2)
-```
-
-The norm and rank maps tell different stories at the low end because `norm`
-is a min-max rescale and the raw percent-change distribution is heavily
-right-skewed. The maximum, `FOSU_WS_002_01` at +29%, plus a cluster of EVER
-sites near +20%, stretch the top of the 0-1 scale, so the median site
-(raw ~2.3%) lands at norm ~0.20 and the 80th percentile only reaches
-norm ~0.37. Read the rank map, not the norm map, when comparing mid-pack
-sites.
-
-Biscayne (BISC) is the clearest case. Its water supplies sit right on the
-coast below 2 m elevation, so the distance/elevation weight barely discounts
-them (joint weight ~0.94), and their raw percent change (~5.5%) is the ~70th
-percentile by rank. But because the norm scale is stretched by the +20-29%
-tail, BISC still reads norm ~0.29. The kept models (CMCC-CM2-VHR4 excluded)
-project only a small RP10 increase at the South Florida stations, and BISC's
-storm surge *sensitivity* is also low (reference surge ~0.2 m, norm ~0.08):
-the Muis RP10 baseline surge for those stations is genuinely small. A large
-BISC surge is a longer-return-period tail event that RP10 does not capture,
-so both storm surge indicators read low there by construction, not by error.
-
-## Previous vs. current: rank movement
-
-```{r}
-rank_compare <- old_exposure %>%
-  select(wsd_source_id, park_unit, park_name,
-         rank_old = rank_surge_pct_change_max) %>%
-  inner_join(
-    new_exposure %>% select(wsd_source_id, rank_new = rank_surge_pct_change_max),
-    by = "wsd_source_id"
-  ) %>%
-  filter(!is.na(rank_old), !is.na(rank_new))
-
-rank_slopegraph(rank_compare, rank_old, rank_new,
-                "Previous", "Current",
-                "Storm surge exposure percentile rank: previous vs. current")
-```
-
-Cape Cod (CACO) is the largest single mover. Its water supplies ranked around
-the 65th-80th percentile under the previous output and drop to roughly the
-3rd-35th under current production. At every CACO nearest station
-CMCC-CM2-VHR4 is the only model of the four projecting a meaningful RP10
-increase (+27% to +34%); the other three are flat to slightly negative
-(-6% to +2%). The previous pipeline kept CMCC and it won the worst-case slot;
-current production drops it, so the worst case among the remaining three is
-near zero and CACO falls down the ranking. Several CACO sites also sit above
-the 10 m LECZ elevation cap, so their elevation weight is 0 and the RMS joint
-weight floors near 0.70, roughly halving an already-small value.
-
-Point Reyes (PORE) splits. The PORE sites where CMCC-CM2-VHR4 won the old
-RP100 absolute-change slot (raw change ~40-50%) fall just as CACO does
-(`PORE_WS_006` goes 87 -> 17). The other PORE sites, which the old
-absolute-change pipeline scored near zero because the absolute change there is
-tiny, move up to mid-pack. Both directions trace back to the same
-CMCC-CM2-VHR4 behavior. The next section shows the per-model percent-change
-distribution behind the exclusion.
-
-# Why CMCC-CM2-VHR4 is excluded from the worst-case model pool
-
-Muis et al. (2023) flag CMCC-CM2-VHR4 as their most biased ensemble member,
-worst at the RP100 return period ("a higher mean bias than other models,
-especially for the 100-year return period with a 0.14 m bias"). It is a fully
-coupled ocean-atmosphere model, not the atmosphere-only member
-(`HadGEM3-GC31-HM-SST`), so the bias is not an atmosphere-only artifact.
-
-## Per-model percent-change distributions, all CONUS stations
-
-If CMCC-CM2-VHR4 is biased high nationally, and not just at one outlier
-station, switching the worst-case criterion to percent change would make it
-win almost everywhere. That produces a floor-level shift rather than a few
-isolated outliers. Below is the density of `(future_mean - reference_mean) /
-reference_mean * 100` for each of the 4 models at every CONUS station, plus
-the per-station mean across all 4 models (dashed).
-
-```{r}
-# One row per station per model, so each model's percent-change distribution
-# can be pulled out separately.
-stations_all <- sf::st_read(storm_surge_stations_path, quiet = TRUE) %>%
-  st_drop_geometry() %>%
-  mutate(across(where(is.numeric), as.numeric)) %>%
-  mutate(pct_change = (future_mean - reference_mean) / reference_mean * 100)
-
-station_mean <- stations_all %>%
-  group_by(station_idx) %>%
-  summarize(pct_change = mean(pct_change, na.rm = TRUE), .groups = "drop") %>%
-  mutate(model = "Mean of 4 models")
-
-dist_df <- bind_rows(
-  stations_all %>% select(model, pct_change),
-  station_mean %>% select(model, pct_change)
-)
-
-model_colors <- c(
-  "CMCC-CM2-VHR4"       = "#E76F51",
-  "EC-Earth3P-HR"       = "#2A9D8F",
-  "HadGEM3-GC31-HM"     = "#264653",
-  "HadGEM3-GC31-HM-SST" = "#8AB17D",
-  "Mean of 4 models"    = "black"
-)
-model_linewidths <- c(
-  "CMCC-CM2-VHR4"       = 0.7, "EC-Earth3P-HR"   = 0.7,
-  "HadGEM3-GC31-HM"     = 0.7, "HadGEM3-GC31-HM-SST" = 0.7,
-  "Mean of 4 models"    = 1.3
-)
-model_linetypes <- c(
-  "CMCC-CM2-VHR4"       = "solid", "EC-Earth3P-HR"   = "solid",
-  "HadGEM3-GC31-HM"     = "solid", "HadGEM3-GC31-HM-SST" = "solid",
-  "Mean of 4 models"    = "dashed"
-)
-
-ggplot(dist_df %>% filter(is.finite(pct_change)),
-      aes(pct_change, color = model, linewidth = model, linetype = model)) +
-  geom_density() +
-  scale_color_manual(values = model_colors) +
-  scale_linewidth_manual(values = model_linewidths, guide = "none") +
-  scale_linetype_manual(values = model_linetypes, guide = "none") +
-  coord_cartesian(xlim = c(-60, 200)) +
-  theme_minimal(base_size = 11) +
-  labs(title = "CONUS storm surge RP10: percent change by model, reference 1985-2014 to future 2021-2050",
-       x = "% change", y = "Density", color = NULL)
-```
-
-```{r}
-stations_all %>%
-  group_by(model) %>%
-  summarize(min = min(pct_change, na.rm = TRUE),
-            p05 = quantile(pct_change, .05, na.rm = TRUE),
-            median = median(pct_change, na.rm = TRUE),
-            p95 = quantile(pct_change, .95, na.rm = TRUE),
-            max = max(pct_change, na.rm = TRUE)) %>%
-  knitr::kable(digits = 1, caption = "Percent-change distribution by model, all CONUS stations, RP10 (x-axis above is trimmed to -60/200; CMCC's max extends further right)")
-```
-
-CMCC-CM2-VHR4 is the outlier. Its median percent change is +23.4% against
--0.5% to +2.5% for the other three, and its max is +182.5% against 28 to 46%
-for the rest. This holds at RP10, same pattern as the original RP100 finding
-at a smaller magnitude. It is not a fluke at one Pacific station. It is a
-nationally biased-high model, and switching the worst-case criterion to
-percent change (which hunts for the largest relative jump) makes it the winner
-almost everywhere.
-
-CMCC-CM2-VHR4 is dropped from the worst-case pool on the strength of this
-percent-change distribution alone. The ranking effect of dropping it is not
-re-mapped here: the previous exposure output in "Updated storm surge exposure"
-above kept all 4 models, so the previous-vs-current maps and rank-movement
-slopegraph already carry the before/after of the exclusion (bundled with the
-RP100-to-RP10 and weighting changes). Point Reyes on the Pacific and Cape Cod
-(CACO) on the Atlantic are the clearest movers there, and in both cases
-CMCC-CM2-VHR4 is the only model of the four projecting a meaningful increase
-at the nearest stations.
-
-# Worst-case vs. averaging
-
-We also looked at a median-of-4 and a mean-of-4 in place of the worst-case
-selection. Neither was adopted for exposure. A mean of all 4 models including
-CMCC-CM2-VHR4 breaks the ranking (rank correlation about 0.21 against current
-production) because CMCC's bias is geographically uneven. It inflates
-Pacific-coast percent change far more than Gulf or Atlantic, since the Pacific
-reference surge level is roughly three times lower, so the same absolute bias
-becomes a much larger percent change. That would push several Pacific sites
-from the bottom of the ranking to the top. Exposure is meant to capture the
-genuine biggest-mover risk at each station, not smooth it out, so worst-case
-is kept.
-
-Sensitivity is the opposite case. The reference period (1985-2014) has already
-happened, so there is no future worst case to capture, only per-model
-estimation error around one real historical value. A multi-model mean is the
-standard way to reduce that error, so sensitivity uses the 4-model mean.
-CMCC-CM2-VHR4 stays in that mean because its bias is in the future-vs-reference
-change, not in the reference level.
-
-Both choices are reflected in `src/calc_storm_surge_exposure.R`,
-`src/calc_storm_surge_sensitivity.R`, and `rapid_workflow.Rmd`.
-
-# Correlation between exposure and sensitivity
-
-```{r}
-exp_sen <- new_exposure %>%
-  select(wsd_source_id, park_unit, park_name,
-         norm_exposure = norm_surge_pct_change_max) %>%
-  inner_join(
-    new_sensitivity %>% select(wsd_source_id, norm_sensitivity = norm_surge_reference_m),
-    by = "wsd_source_id"
-  ) %>%
-  filter(!is.na(norm_exposure), !is.na(norm_sensitivity))
-
-exp_sen_rho <- cor(exp_sen$norm_exposure, exp_sen$norm_sensitivity,
-                   method = "spearman", use = "pairwise.complete.obs")
-
-p <- ggplot(exp_sen, aes(norm_exposure, norm_sensitivity,
-                         text = paste0(wsd_source_id, "<br>", park_name))) +
-  geom_point(alpha = 0.5, color = SENSITIVITY_COLOR) +
-  theme_minimal(base_size = 11) +
-  labs(title = paste0("Storm surge exposure vs. sensitivity (n = ", nrow(exp_sen),
-                      ", Spearman rho = ", round(exp_sen_rho, 3), ")"),
-       x = "Exposure (norm)", y = "Sensitivity (norm)")
-
-plotly::ggplotly(p, tooltip = "text")
-```
-
-Some positive correlation is structural. Both indicators use the same
-nearest-station assignment and the same distance and elevation weighting. A low
-rho on top of that means the two are not redundant. A site can face a modest
-projected future change in surge while already sitting on a high present-day
-baseline, or the reverse. The combined score in the TLDR keeps both.
-
-# Correlations with the other coastal indicators
-
-```{r}
-coastal_join <- new_exposure %>%
-  select(wsd_source_id, park_unit, park_name,
-         storm_surge_exp = norm_surge_pct_change_max) %>%
-  left_join(new_sensitivity %>% select(wsd_source_id, storm_surge_sen = norm_surge_reference_m),
-           by = "wsd_source_id") %>%
-  left_join(swi_exposure %>% select(wsd_source_id, swi_exp = norm_swi_migration),
-           by = "wsd_source_id") %>%
-  left_join(inundation_exposure %>% select(wsd_source_id,
-                                           inundation_exp = norm_coverage_pct_proj,
-                                           inundation_sen = norm_coverage_pct_ref),
-           by = "wsd_source_id")
-```
-
-## Exposure correlations
-
-```{r}
-exp_cols <- c("storm_surge_exp", "swi_exp", "inundation_exp")
-exp_mat <- cor(coastal_join[, exp_cols], use = "pairwise.complete.obs", method = "spearman")
-
-exp_long <- as.data.frame(as.table(exp_mat)) %>%
-  rename(var1 = Var1, var2 = Var2, correlation = Freq)
-
-ggplot(exp_long, aes(var1, var2, fill = correlation)) +
-  geom_tile(color = "white") +
-  geom_text(aes(label = round(correlation, 2)), size = 4) +
-  scale_fill_gradient2(low = SENSITIVITY_COLOR, mid = "white", high = EXPOSURE_COLOR,
-                        midpoint = 0, limits = c(-1, 1)) +
-  theme_minimal(base_size = 11) +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
-  labs(title = "Coastal exposure indicator correlation matrix (Spearman)",
-       x = NULL, y = NULL, fill = expression(rho))
-```
-
-```{r}
-exp_long %>%
-  filter(as.character(var1) < as.character(var2)) %>%
-  arrange(desc(abs(correlation))) %>%
-  knitr::kable(digits = 3, caption = "Exposure indicator pairs, sorted by |rho|")
-```
-
-## Sensitivity correlations
-
-```{r}
-sen_cols <- c("storm_surge_sen", "inundation_sen")
-sen_pairs <- coastal_join %>% filter(!is.na(storm_surge_sen), !is.na(inundation_sen))
-sen_rho <- cor(sen_pairs$storm_surge_sen, sen_pairs$inundation_sen,
-              method = "spearman", use = "pairwise.complete.obs")
-
-p <- ggplot(sen_pairs, aes(storm_surge_sen, inundation_sen,
-                           text = paste0(wsd_source_id, "<br>", park_name))) +
-  geom_point(alpha = 0.5, color = SENSITIVITY_COLOR) +
-  theme_minimal(base_size = 11) +
-  labs(title = paste0("Storm surge sensitivity vs. inundation sensitivity (n = ", nrow(sen_pairs),
-                      ", Spearman rho = ", round(sen_rho, 3), ")"),
-       x = "Storm surge sensitivity (norm)", y = "SLR inundation sensitivity: % area inundated (norm)")
-
-plotly::ggplotly(p, tooltip = "text")
-```
-
-Only two present-day coastal sensitivity indicators currently exist: storm
-surge reference-period surge height, and SLR-inundation sensitivity, which is
-the percent of the water supply's 4 km buffer already inundated at the
-reference tide level (`raw_coverage_pct_ref` from `calc_inundation_exposure`,
-the same value the app uses for `sen_inundation_current` / `factor_sen_slr`).
-So this is a single pairwise comparison rather than a matrix. `inundation_sen`
-is a present-day inundated-area fraction; `storm_surge_sen` is a
-distance-and-elevation-weighted surge magnitude. A positive correlation here
-is expected on construction grounds, not necessarily evidence of redundancy.
-
-## How the combined coastal exposure indicator changes when jackknifed
-
-Mirrors `factor_exp_slr` (inundation + SWI + storm surge, Euclidean
-combination) from Caitlin's `vulnerability_sensitivity_analysis.Rmd`
-Section 4b/5c, using the storm surge exposure value from this notebook.
-
-```{r}
-slr_full <- coastal_join %>%
-  filter(!is.na(storm_surge_exp) | !is.na(swi_exp) | !is.na(inundation_exp))
-
-slr_mat <- as.matrix(slr_full[, exp_cols])
-full_score <- minmax_norm(sqrt(rowSums(slr_mat^2, na.rm = TRUE)))
-
-jackknife_indicators <- function(mat, full_score, indicator_cols) {
-  purrr::map_dfr(indicator_cols, function(drop) {
-    remaining <- setdiff(indicator_cols, drop)
-    dropped_score <- if (length(remaining) == 1) {
-      minmax_norm(abs(mat[, remaining]))
-    } else {
-      minmax_norm(sqrt(rowSums(mat[, remaining, drop = FALSE]^2, na.rm = TRUE)))
-    }
-    tibble::tibble(
-      indicator_dropped = drop,
-      rank_correlation = cor(full_score, dropped_score, method = "spearman", use = "pairwise.complete.obs"),
-      mean_abs_delta = mean(abs(full_score - dropped_score), na.rm = TRUE)
-    )
-  }) %>%
-    mutate(importance = round(1 - rank_correlation, 4)) %>%
-    arrange(desc(importance))
+# Which rule applies to each supply, worked out the same way as in
+# calc_storm_surge_exposure(): the national map where its extent covers the
+# supply, then the Southern California map, then the no-map rule. A supply that is
+# exposed on a dry cell of the national map is one the map doesn't model, so the
+# no-map rule applied.
+slosh_extent <- function(path) as.vector(terra::ext(terra::rast(path)))
+national_ext <- slosh_extent(slosh_cat3_path)
+socal_ext <- slosh_extent(slosh_socal_cat2_path)
+inside <- function(lon, lat, e) {
+  lon >= e["xmin"] & lon <= e["xmax"] & lat >= e["ymin"] & lat <= e["ymax"]
 }
 
-coastal_exp_importance <- jackknife_indicators(slr_mat, full_score, exp_cols)
+coords <- st_coordinates(st_transform(water_supplies, 4269))
+supply_info <- water_supplies |>
+  st_drop_geometry() |>
+  transmute(wsd_source_id, park_unit, park_name, location_confidence,
+            lon = coords[, 1], lat = coords[, 2],
+            region = coast_region(lon, lat)) |>
+  distinct(wsd_source_id, park_unit, park_name, .keep_all = TRUE)
 
-knitr::kable(coastal_exp_importance, digits = 3,
-            caption = "Jackknife importance of each coastal exposure indicator (1 - rank correlation with the full combined score when dropped)")
+cat3_map <- terra::rast(slosh_cat3_path)
+levels(cat3_map) <- NULL
+exposed_ids <- surge$wsd_source_id[surge$surge_exposed]
+unmodelled_ids <- supply_info |>
+  filter(wsd_source_id %in% exposed_ids, inside(lon, lat, national_ext)) |>
+  mutate(code = terra::extract(cat3_map, cbind(lon, lat))[[1]]) |>
+  filter(is.na(code) | !between(code, 1, 21)) |>
+  pull(wsd_source_id)
+
+coast_geometry <- read_csv(coast_geometry_path, show_col_types = FALSE) |>
+  distinct(wsd_source_id, park_unit, park_name, .keep_all = TRUE)
+
+surge <- surge |>
+  distinct(wsd_source_id, park_unit, park_name, .keep_all = TRUE) |>
+  left_join(supply_info, by = c("wsd_source_id", "park_unit", "park_name")) |>
+  left_join(select(coast_geometry, wsd_source_id, park_unit, park_name,
+                   coast_dist_m, coast_elev_m),
+            by = c("wsd_source_id", "park_unit", "park_name")) |>
+  mutate(change_cm = 100 * raw_surge_change_m,
+         rule = factor(case_when(
+           wsd_source_id %in% unmodelled_ids ~ rule_levels[3],
+           inside(lon, lat, national_ext) ~ rule_levels[1],
+           inside(lon, lat, socal_ext) ~ rule_levels[2],
+           TRUE ~ rule_levels[3]
+         ), levels = rule_levels))
+
+exposed <- surge |> filter(surge_exposed)
 ```
 
-```{r}
-ggplot(coastal_exp_importance, aes(x = reorder(indicator_dropped, importance), y = importance)) +
-  geom_col(fill = EXPOSURE_COLOR) +
-  coord_flip() +
-  theme_minimal(base_size = 11) +
-  labs(title = "Coastal exposure: importance of each indicator to the combined score",
-       x = NULL, y = "Importance (1 - rank correlation when dropped)")
-```
+## Map layers
 
-The higher an indicator's importance here, the more the combined coastal
-exposure score depends on that indicator being present rather than inferred
-from the other two. A low-importance indicator (high rank correlation when
-dropped) is one whose information is already largely captured by the remaining
-indicators. Euclidean combination is conjunctive: a high combined score
-requires all three inputs to be high at once, not just one (see Caitlin's
-Section 5c). So an indicator with structurally different missingness or
-magnitude from the other two is expected to show up as more important here.
-Storm surge is Gulf/Atlantic with limited Pacific coverage via Muis stations,
-while SWI and inundation have broader coastal coverage. That is a
-domain-coverage effect, not a sign storm surge carries more real information.
+The maps below show where each rule counts a supply as exposed. The layers are
+built once, which takes about 12 minutes, and saved in the user cache folder
+(`tools::R_user_dir("nps_wsva_dev", "cache")`). Delete its `storm_surge_map`
+folder to rebuild them. They are for display only, and coarser than the test:
 
-# Complete coastal component score
-
-The sections above build each coastal indicator's exposure and sensitivity
-scores independently. This section mixes them the way
-`calc_vulnerability_index()` mixes indicators into a factor and factors into a
-component. Within each side (exposure, sensitivity) it takes the Euclidean
-distance across the normalized indicators in `exp_cols` / `sen_cols` above,
-re-normalized 0-1. That is the same pattern production uses for its own
-multi-indicator factors (`factor_exp_runoff`, `factor_sen_demand`, etc., see
-`src/calc_vulnerability_index.R`). The two factor scores then combine the
-way `EXPOSURE` and `SENSITIVITY` combine into `VULNERABILITY`: a missing side
-is excluded from the sum rather than zero-filled (`na.rm = TRUE`), matching
-production's handling of domain-limited indicators like storm surge.
-
-Production's actual `factor_exp_slr` / `factor_sen_slr` are still
-single-indicator SLR-inundation passthroughs, with no storm surge or SWI
-folded in yet (see lines 123-142 of `calc_vulnerability_index.R`). This rebuilds
-what those factors would look like with storm surge and SWI added, per
-Caitlin's `vulnerability_sensitivity_analysis.Rmd` `factor_exp_slr` redesign.
+- **National map (Category 3):** the wet cells (codes 1–21), at about 300 m.
+  A block is shaded if any 10 m cell in it is wet.
+- **Southern California map (Category 2):** the same, at about 100 m.
+- **No map:** land at or below 5 m within 5 km of the NOAA CUSP shoreline,
+  outside both maps. Dry Tortugas also uses this rule, but isn't shaded. The
+  5 km line is drawn dashed. The elevation is a ~100 m terrain model from
+  `elevatr`, not the USGS point elevations the test uses, and land below sea
+  level is left out of the shading. So a supply near the edge can be shaded
+  differently from its own result.
 
 ```{r}
-coastal_scored <- coastal_join %>%
-  rowwise() %>%
-  mutate(
-    coastal_exposure_raw = if (all(is.na(c_across(all_of(exp_cols))))) {
-      NA_real_
-    } else {
-      sqrt(sum(c_across(all_of(exp_cols))^2, na.rm = TRUE))
-    },
-    coastal_sensitivity_raw = if (all(is.na(c_across(all_of(sen_cols))))) {
-      NA_real_
-    } else {
-      sqrt(sum(c_across(all_of(sen_cols))^2, na.rm = TRUE))
-    }
-  ) %>%
-  ungroup() %>%
-  mutate(
-    coastal_exposure_factor    = minmax_norm(coastal_exposure_raw),
-    coastal_sensitivity_factor = minmax_norm(coastal_sensitivity_raw),
-    coastal_component_raw = case_when(
-      is.na(coastal_exposure_factor) & is.na(coastal_sensitivity_factor) ~ NA_real_,
-      is.na(coastal_exposure_factor) ~ coastal_sensitivity_factor,
-      is.na(coastal_sensitivity_factor) ~ coastal_exposure_factor,
-      TRUE ~ sqrt(coastal_exposure_factor^2 + coastal_sensitivity_factor^2)
-    ),
-    coastal_component_norm = minmax_norm(coastal_component_raw)
-  ) %>%
-  filter(!is.na(coastal_component_norm))
+layer_dir <- file.path(tools::R_user_dir("nps_wsva_dev", "cache"), "storm_surge_map")
+dir.create(layer_dir, recursive = TRUE, showWarnings = FALSE)
 
-coastal_full_sf <- water_supplies %>%
-  select(wsd_source_id) %>%
-  inner_join(coastal_scored, by = "wsd_source_id")
-
-cat("Water supplies with a computable coastal component score:", nrow(coastal_full_sf), "\n")
-```
-
-## Popup: per-site indicator contributions
-
-Mirrors the app's "Generate Report" factor bar chart (`app.R` in `nps_wsva_app`,
-`generate_report_btn` handler). One bar per normalized indicator feeding the
-combined score, colored by exposure (green) vs. sensitivity (purple), instead
-of a plain attribute table. Rendered with `leafpop::popupGraph()`, which
-embeds a small PNG of each site's own plot in its popup.
-
-```{r}
-indicator_labels <- c(
-  storm_surge_exp = "Storm Surge\n(Exp)",
-  swi_exp         = "SWI\n(Exp)",
-  inundation_exp  = "SLR Inun.\n(Exp)",
-  storm_surge_sen = "Storm Surge\n(Sen)",
-  inundation_sen  = "SLR Inun.\n(Sen)"
-)
-
-make_contribution_plot <- function(wsd_source_id, coastal_component_norm,
-                                    storm_surge_exp, swi_exp, inundation_exp,
-                                    storm_surge_sen, inundation_sen, ...) {
-  vals <- c(storm_surge_exp = storm_surge_exp, swi_exp = swi_exp,
-            inundation_exp = inundation_exp, storm_surge_sen = storm_surge_sen,
-            inundation_sen = inundation_sen)
-
-  plot_df <- tibble::tibble(
-    indicator = factor(indicator_labels[names(vals)], levels = indicator_labels),
-    score     = as.numeric(vals),
-    side      = rep(c("Exposure", "Sensitivity"), c(3, 2))
-  ) %>%
-    filter(!is.na(score))
-
-  ggplot(plot_df, aes(indicator, score, fill = side)) +
-    geom_col(width = 0.6) +
-    scale_fill_manual(values = c(Exposure = EXPOSURE_COLOR, Sensitivity = SENSITIVITY_COLOR),
-                       guide = "none") +
-    scale_y_continuous(limits = c(0, 1), expand = expansion(mult = c(0, 0.05))) +
-    labs(x = NULL, y = "Score (0-1)",
-         title = paste0(wsd_source_id, "  -  combined = ", round(coastal_component_norm, 2))) +
-    theme_minimal(base_size = 9) +
-    theme(axis.text.x = element_text(angle = 40, hjust = 1, size = 7),
-          plot.title = element_text(size = 8, face = "bold"),
-          panel.grid.major.x = element_blank())
+# The wet cells of a SLOSH map as polygons. Aggregating by the minimum keeps a
+# block if any of its cells is wet (wet codes 1–21 are below 99 and 255).
+wet_polygons <- function(path, fact, tolerance_m) {
+  r <- terra::rast(path)
+  levels(r) <- NULL
+  r <- terra::aggregate(r, fact = fact, fun = "min", na.rm = TRUE)
+  wet <- terra::classify(r, rbind(c(0.5, 21.5, 1)), others = NA)
+  terra::as.polygons(wet) |>
+    st_as_sf() |>
+    st_transform(5070) |>
+    st_simplify(dTolerance = tolerance_m, preserveTopology = TRUE) |>
+    st_transform(4326)
 }
 
-contribution_plots <- coastal_full_sf %>%
-  st_drop_geometry() %>%
-  purrr::pmap(make_contribution_plot)
+extent_box <- function(e) {
+  st_as_sfc(st_bbox(c(xmin = e[["xmin"]], ymin = e[["ymin"]],
+                      xmax = e[["xmax"]], ymax = e[["ymax"]]), crs = 4269))
+}
 
-mapview(coastal_full_sf, zcol = "coastal_component_norm", col.regions = pal,
-        layer.name = "Coastal component (exposure + sensitivity, combined)",
-        popup = leafpop::popupGraph(contribution_plots, type = "png",
-                                    width = 260, height = 220))
+layer_files <- file.path(layer_dir, c(national = "national_cat3.rds",
+                                      socal = "socal_cat2.rds",
+                                      band = "no_map_band.rds",
+                                      low = "no_map_low.rds"))
+names(layer_files) <- c("national", "socal", "band", "low")
+
+if (!file.exists(layer_files["national"])) {
+  saveRDS(wet_polygons(slosh_cat3_path, fact = 30, tolerance_m = 250), layer_files["national"])
+}
+if (!file.exists(layer_files["socal"])) {
+  saveRDS(wet_polygons(slosh_socal_cat2_path, fact = 10, tolerance_m = 50), layer_files["socal"])
+}
+
+if (!file.exists(layer_files["band"]) || !file.exists(layer_files["low"])) {
+  # The 5 km band along the Pacific CUSP shoreline (the W120 and W125 tiles),
+  # outside both maps
+  sf_use_s2(FALSE)
+  pacific_tiles <- list.dirs(cusp_dir, recursive = FALSE)
+  pacific_tiles <- pacific_tiles[grepl("W12[05]$", pacific_tiles)]
+  shoreline <- do.call(rbind, lapply(pacific_tiles, \(d) {
+    st_read(list.files(d, "\\.shp$", full.names = TRUE), quiet = TRUE)["geometry"]
+  }))
+  band <- shoreline |>
+    st_transform(5070) |>
+    st_simplify(dTolerance = 100) |>
+    (\(x) x[!st_is_empty(x), ])() |>
+    st_buffer(5000) |>
+    st_union() |>
+    st_transform(4269) |>
+    st_difference(extent_box(socal_ext)) |>
+    st_difference(extent_box(national_ext))
+
+  # Land at or below 5 m inside the band
+  elev <- elevatr::get_elev_raster(st_sf(geometry = band), z = 10,
+                                   clip = "locations", verbose = FALSE)
+  elev <- terra::aggregate(terra::rast(elev), fact = 2, fun = "mean", na.rm = TRUE)
+  low <- terra::classify(elev, rbind(c(0, 5, 1)), others = NA, include.lowest = FALSE) |>
+    terra::as.polygons() |>
+    st_as_sf() |>
+    st_make_valid() |>
+    st_intersection(band) |>
+    st_transform(5070) |>
+    st_simplify(dTolerance = 100, preserveTopology = TRUE) |>
+    st_transform(4326)
+  sf_use_s2(TRUE)
+
+  saveRDS(st_transform(band, 4326), layer_files["band"])
+  saveRDS(low, layer_files["low"])
+}
+
+national_layer <- readRDS(layer_files["national"])
+socal_layer <- readRDS(layer_files["socal"])
+band_layer <- readRDS(layer_files["band"])
+low_layer <- readRDS(layer_files["low"])
+
+# The three rules as map layers, each in its own toggleable group
+add_rule_layers <- function(map) {
+  map |>
+    addPolygons(data = national_layer, group = rule_levels[1], stroke = FALSE,
+                fillColor = rule_colours[[1]], fillOpacity = 0.45) |>
+    addPolygons(data = socal_layer, group = rule_levels[2], stroke = FALSE,
+                fillColor = rule_colours[[2]], fillOpacity = 0.6) |>
+    addPolygons(data = low_layer, group = rule_levels[3], stroke = FALSE,
+                fillColor = rule_colours[[3]], fillOpacity = 0.5) |>
+    addPolylines(data = st_boundary(band_layer),
+                 group = rule_levels[3], color = rule_colours[[3]], weight = 1,
+                 opacity = 0.8, dashArray = "4 4") |>
+    addLegend(position = "bottomleft", colors = unname(rule_colours),
+              labels = rule_levels, title = "Exposed if (shaded)", opacity = 0.6)
+}
+
+change_pal <- colorNumeric(change_ramp, domain = range(surge$change_cm, na.rm = TRUE),
+                           na.color = "grey")
+
+# The score is norm_surge_change_m, the 0-1 value the app gives nationally
+# (the change divided by the largest change, since the smallest is 0)
+supply_popup <- function(d, show_score = FALSE) {
+  paste0("<b>", d$wsd_source_id, "</b><br>", d$park_name,
+         "<br>Rule: ", d$rule,
+         "<br>Exposed: ", if_else(d$surge_exposed, "yes", "no"),
+         if_else(d$surge_exposed,
+                 paste0("<br>Change: ", round(d$change_cm, 1), " cm"), ""),
+         if (show_score) {
+           if_else(d$surge_exposed,
+                   paste0("<br>Score (0-1): ", sprintf("%.2f", d$norm_surge_change_m)),
+                   "<br>Score: NA (not exposed)")
+         } else "",
+         if_else(!is.na(d$coast_dist_m),
+                 paste0("<br>Shoreline: ", round(d$coast_dist_m / 1000, 1), " km, ",
+                        round(d$coast_elev_m, 1), " m elevation"), ""))
+}
+
+# All supplies: grey where not exposed, coloured by the change where exposed
+add_change_points <- function(map, group = "Change (new method)", show_score = FALSE) {
+  d <- arrange(surge, surge_exposed)
+  map |>
+    addCircleMarkers(data = d, lng = ~lon, lat = ~lat, group = group,
+                     radius = ~if_else(surge_exposed, 6, 3),
+                     color = "white", weight = 0.5, fillOpacity = 0.9,
+                     fillColor = ~change_pal(change_cm),
+                     popup = supply_popup(d, show_score)) |>
+    addLegend(position = "bottomright", pal = change_pal,
+              values = surge$change_cm[!is.na(surge$change_cm)],
+              title = "Change in the<br>10-year surge (cm)", group = group) |>
+    addLegend(position = "bottomright", colors = "grey", labels = "Not exposed (NA)",
+              opacity = 0.9, group = group)
+}
+```
+
+# 1. Which supplies are exposed
+
+```{r}
+surge |>
+  filter(surge_exposed) |>
+  count(region, name = "Exposed") |>
+  bind_rows(tibble(region = "Total", Exposed = sum(surge$surge_exposed))) |>
+  kable(caption = paste("Exposed supplies, of", nrow(surge), "rapid water supplies"))
+```
+
+Each rule's area is shaded in its colour, and every rapid water supply is a
+point: grey where it isn't exposed (`NA`), and from black (no change) through
+yellow to red (the largest change) where it is. Click a point for its details;
+the layer box at the top right turns the rules on and off.
+
+```{r}
+leaflet() |>
+  addProviderTiles(providers$Esri.WorldGrayCanvas) |>
+  add_rule_layers() |>
+  add_change_points() |>
+  addLayersControl(overlayGroups = c(rule_levels, "Change (new method)"),
+                   options = layersControlOptions(collapsed = FALSE))
+```
+
+`r sum(is.na(exposed$location_confidence))` exposed supplies have no coordinates
+of their own and sit on a placeholder point inside their park, so their exposure
+is that point's. The point depends on the `s2` setting when `get_wsd()` builds
+it (Q60): this notebook uses the default, `s2` on, like
+`coastal_site_geometry.csv`.
+
+# 2. The change at exposed supplies
+
+```{r}
+exposed |>
+  summarize(Supplies = n(),
+            `Set to 0` = sum(raw_surge_change_m == 0),
+            `25th percentile (cm)` = quantile(change_cm, 0.25),
+            `Median (cm)` = median(change_cm),
+            `75th percentile (cm)` = quantile(change_cm, 0.75),
+            `Largest (cm)` = max(change_cm)) |>
+  kable(digits = 1, caption = "Projected change in the 10-year surge, exposed supplies")
+```
+
+```{r, fig.height = 5}
+ggplot(exposed, aes(change_cm, fill = rule)) +
+  geom_histogram(binwidth = 1, boundary = 0) +
+  scale_fill_manual(values = rule_colours, drop = FALSE) +
+  theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom", legend.direction = "vertical") +
+  labs(x = "Projected change in the 10-year surge (cm, decreases set to 0)",
+       y = "Exposed supplies", fill = "Exposed by")
+```
+
+```{r}
+exposed |>
+  arrange(desc(raw_surge_change_m)) |>
+  head(10) |>
+  transmute(Supply = wsd_source_id, Park = park_name, region,
+            `Change (cm)` = change_cm, `Percentile rank` = rank_surge_change_m) |>
+  kable(digits = 1, caption = "The 10 highest")
+```
+
+## Which model sets the value
+
+At each exposed supply's station, the 4 models' changes, with the one the
+indicator takes (the second highest) marked.
+
+```{r, fig.height = 5}
+stations <- st_read(stations_path, quiet = TRUE)
+station_points <- stations |>
+  distinct(station_idx, .keep_all = TRUE) |>
+  select(station_idx) |>
+  st_transform(5070)
+
+exposed_sf <- water_supplies |>
+  filter(wsd_source_id %in% exposed$wsd_source_id) |>
+  distinct(wsd_source_id, .keep_all = TRUE) |>
+  st_transform(5070)
+exposed_sf$station_idx <- station_points$station_idx[st_nearest_feature(exposed_sf, station_points)]
+
+model_changes <- stations |>
+  st_drop_geometry() |>
+  filter(station_idx %in% exposed_sf$station_idx) |>
+  mutate(change_cm = 100 * (future_mean - reference_mean)) |>
+  group_by(station_idx) |>
+  mutate(rank_in_station = rank(-change_cm, ties.method = "first")) |>
+  ungroup()
+
+model_changes |>
+  filter(rank_in_station == 2) |>
+  count(Model = model, name = "Stations where it's the second highest") |>
+  left_join(model_changes |>
+              filter(rank_in_station == 1) |>
+              count(Model = model, name = "... the highest"),
+            by = "Model") |>
+  mutate(across(where(is.numeric), \(x) coalesce(x, 0L))) |>
+  kable(caption = paste(n_distinct(model_changes$station_idx),
+                        "stations matched to exposed supplies"))
+
+# The median of the 4 models at each station (the mean of the middle two)
+station_medians <- model_changes |>
+  group_by(station_idx) |>
+  summarize(median_cm = median(change_cm), max_cm = max(change_cm))
+
+ggplot(model_changes, aes(reorder(factor(station_idx), change_cm, FUN = max), change_cm)) +
+  geom_line(aes(group = station_idx), colour = "grey80") +
+  geom_hline(yintercept = 0, linetype = 2) +
+  geom_errorbar(data = station_medians,
+                aes(x = reorder(factor(station_idx), max_cm), ymin = median_cm, ymax = median_cm,
+                    linetype = "median of the 4 models"),
+                inherit.aes = FALSE, width = 0.8, colour = "black", linewidth = 0.6) +
+  geom_point(aes(colour = model, shape = rank_in_station == 2), size = 2) +
+  scale_shape_manual(values = c(`TRUE` = 17, `FALSE` = 1),
+                     labels = c(`TRUE` = "taken (2nd highest)", `FALSE` = "not taken")) +
+  scale_linetype_manual(values = c(`median of the 4 models` = "solid")) +
+  theme_minimal(base_size = 11) +
+  theme(axis.text.x = element_blank()) +
+  labs(title = "Each model's change in the 10-year surge, and the one the indicator takes",
+       subtitle = paste(n_distinct(model_changes$station_idx),
+                        "stations matched to exposed supplies; the black dash is each station's median"),
+       x = "Station (sorted by its highest model)", y = "Change in the 10-year surge (cm)",
+       colour = NULL, shape = NULL, linetype = NULL)
+```
+
+The taken value sits above the station's median everywhere it isn't tied with it,
+since the 75th percentile of 4 is the second highest and the median is the mean
+of the middle two.
+
+# 3. Compared with the old method
+
+The old method, as on `main` before this change: at each station the model with
+the largest percent change among 3 (CMCC-CM2-VHR4 dropped), scored in metres;
+every supply within 50 km of the coast and of a station got a value, multiplied
+by `sqrt((d^2 + e^2) / 2)` (`d` from 1 at the shore to 0 at 50 km, `e` from 1 at
+sea level to 0 at 10 m); decreases stayed negative. It is rebuilt here only for
+the comparison.
+
+```{r}
+old_station <- stations |>
+  st_drop_geometry() |>
+  filter(model != "CMCC-CM2-VHR4") |>
+  mutate(change_m = future_mean - reference_mean,
+         pct = 100 * change_m / reference_mean) |>
+  group_by(station_idx) |>
+  slice_max(pct, n = 1, with_ties = FALSE) |>
+  ungroup() |>
+  select(station_idx, old_change_m = change_m)
+
+coastal_sf <- water_supplies |>
+  distinct(wsd_source_id, park_unit, park_name, .keep_all = TRUE) |>
+  inner_join(coast_geometry, by = c("wsd_source_id", "park_unit", "park_name")) |>
+  filter(!is.na(coast_dist_m)) |>
+  st_transform(5070)
+nearest <- st_nearest_feature(coastal_sf, station_points)
+
+old <- coastal_sf |>
+  st_drop_geometry() |>
+  mutate(station_idx = station_points$station_idx[nearest],
+         station_km = as.numeric(st_distance(coastal_sf, station_points[nearest, ],
+                                             by_element = TRUE)) / 1000) |>
+  left_join(old_station, by = "station_idx") |>
+  mutate(weight = sqrt((pmax(0, 1 - coast_dist_m / 50000)^2 +
+                          (1 - pmin(coast_elev_m / 10, 1))^2) / 2),
+         old_cm = if_else(station_km > 50, NA_real_, 100 * old_change_m * weight)) |>
+  select(wsd_source_id, park_unit, park_name, old_cm)
+
+compare <- surge |>
+  left_join(old, by = c("wsd_source_id", "park_unit", "park_name")) |>
+  mutate(old_scored = !is.na(old_cm), new_scored = !is.na(raw_surge_change_m))
+
+both <- compare |> filter(old_scored, new_scored)
+
+tibble(
+  Method = c("Old (largest of 3, weighted)", "New (2nd highest of 4, exposed only)"),
+  Supplies = c(sum(compare$old_scored), sum(compare$new_scored)),
+  `Below or at 0` = c(sum(compare$old_cm <= 0, na.rm = TRUE),
+                      sum(compare$change_cm == 0, na.rm = TRUE)),
+  `Median (cm)` = c(median(compare$old_cm, na.rm = TRUE), median(compare$change_cm, na.rm = TRUE)),
+  `Largest (cm)` = c(max(compare$old_cm, na.rm = TRUE), max(compare$change_cm, na.rm = TRUE))
+) |>
+  kable(digits = 1, caption = "Values each method gives")
+
+cat("Supplies scored by both:", nrow(both),
+    "\nSpearman rank correlation among them:",
+    round(cor(both$old_cm, both$change_cm, method = "spearman"), 2), "\n")
+```
+
+Hover over or click a point to see which supply it is, then find it on the map
+in section 4.
+
+```{r, fig.height = 5}
+both_plot <- ggplot(both, aes(old_cm, change_cm, colour = region,
+                              text = paste0("<b>", wsd_source_id, "</b><br>", park_name,
+                                            "<br>Old method: ", round(old_cm, 1), " cm",
+                                            "<br>New method: ", round(change_cm, 1), " cm"))) +
+  geom_abline(linetype = 2, colour = "grey60") +
+  geom_point(alpha = 0.7) +
+  theme_minimal(base_size = 12) +
+  labs(x = "Old method (cm, weighted)", y = "New method (cm)", colour = NULL,
+       title = "Supplies scored by both methods")
+
+ggplotly(both_plot, tooltip = "text")
+```
+
+## Rank change
+
+Each supply scored by both methods, ranked within those `r nrow(both)` supplies
+(1 = the largest change; ties share the higher rank). A line that rises from
+left to right is a supply the new method ranks higher. Hover over or click a
+point to see which supply it is.
+
+```{r, fig.height = 8}
+ranks <- both |>
+  mutate(old_rank = rank(-old_cm, ties.method = "min"),
+         new_rank = rank(-change_cm, ties.method = "min"),
+         rank_change = old_rank - new_rank)
+
+rank_long <- ranks |>
+  select(wsd_source_id, rank_change, `Old method` = old_rank, `New method` = new_rank) |>
+  pivot_longer(c(`Old method`, `New method`), names_to = "method", values_to = "rank") |>
+  mutate(method = factor(method, levels = c("Old method", "New method")))
+
+move_limit <- max(abs(ranks$rank_change))
+
+rank_long <- rank_long |>
+  left_join(select(ranks, wsd_source_id, park_name, old_rank, new_rank, old_cm, change_cm),
+            by = "wsd_source_id") |>
+  mutate(hover = paste0("<b>", wsd_source_id, "</b><br>", park_name,
+                        "<br>Old rank: ", old_rank, " (", round(old_cm, 1), " cm)",
+                        "<br>New rank: ", new_rank, " (", round(change_cm, 1), " cm)",
+                        "<br>Places moved: ", rank_change))
+
+rank_plot <- ggplot(rank_long, aes(method, rank, group = wsd_source_id, colour = rank_change)) +
+  geom_line(alpha = 0.8) +
+  geom_point(aes(text = hover), size = 1.5) +
+  scale_y_reverse(breaks = c(1, seq(20, nrow(ranks), by = 20))) +
+  scale_colour_gradient2(low = "#b2182b", mid = "grey75", high = "#2166ac",
+                         limits = c(-move_limit, move_limit),
+                         name = "Places moved\n(+ = ranked higher)") +
+  theme_minimal(base_size = 12) +
+  labs(title = "Rank among supplies scored by both methods",
+       x = NULL, y = "Rank (1 = largest change)")
+
+ggplotly(rank_plot, tooltip = "text")
+```
+
+Where CMCC-CM2-VHR4 is the highest model, the second highest of 4 is the highest
+of the other 3, which is the model the old method usually took. So among
+supplies scored by both, the values change mostly through the weight being
+removed, and the larger change is who gets scored at all.
+
+# 4. Map
+
+Every layer in this notebook. Turn layers on and off in the box at the top
+right; the old method and the rank change start hidden.
+
+- **The three rules** (section 1).
+- **Change (new method):** every supply, grey where not exposed (section 1).
+  The pop-up gives the score each exposed supply is assigned, 0 to 1: its change
+  divided by the largest change, as the app scores it nationally.
+- **Change (old method):** every supply the old method scored, on its own
+  colour scale, which runs below 0 because decreases stayed negative. The
+  pop-up gives both methods' scores; the old score is its value rescaled from
+  the lowest (0) to the highest (1), as the app scored it.
+- **Rank change:** supplies scored by both, coloured by how many places they
+  moved (section 3).
+
+```{r}
+old_map <- compare |>
+  filter(old_scored) |>
+  mutate(old_score = scales::rescale(old_cm, to = c(0, 1)))
+old_pal <- colorNumeric(change_ramp, domain = range(old_map$old_cm))
+
+
+rank_pal <- colorNumeric(c("#b2182b", "grey85", "#2166ac"),
+                         domain = c(-move_limit, move_limit))
+
+leaflet() |>
+  addProviderTiles(providers$Esri.WorldGrayCanvas) |>
+  add_rule_layers() |>
+  add_change_points(show_score = TRUE) |>
+  addCircleMarkers(data = old_map, lng = ~lon, lat = ~lat, group = "Change (old method)",
+                   radius = 5, color = "white", weight = 0.5, fillOpacity = 0.9,
+                   fillColor = ~old_pal(old_cm),
+                   popup = ~paste0("<b>", wsd_source_id, "</b><br>", park_name,
+                                   "<br>Old method: ", round(old_cm, 1), " cm, score ",
+                                   sprintf("%.2f", old_score),
+                                   "<br>New method: ",
+                                   if_else(new_scored,
+                                           paste0(round(change_cm, 1), " cm, score ",
+                                                  sprintf("%.2f", norm_surge_change_m)),
+                                           "NA (not exposed)"))) |>
+  addLegend(position = "bottomright", pal = old_pal, values = old_map$old_cm,
+            title = "Old method<br>(cm, weighted)", group = "Change (old method)") |>
+  addCircleMarkers(data = ranks, lng = ~lon, lat = ~lat, group = "Rank change",
+                   radius = 6, color = "black", weight = 0.5, fillOpacity = 0.9,
+                   fillColor = ~rank_pal(rank_change),
+                   popup = ~paste0("<b>", wsd_source_id, "</b><br>", park_name,
+                                   "<br>Old rank: ", old_rank, ", new rank: ", new_rank,
+                                   "<br>New score (0-1): ", sprintf("%.2f", norm_surge_change_m))) |>
+  addLegend(position = "bottomright", pal = rank_pal, values = c(-move_limit, move_limit),
+            title = "Places moved<br>(+ = ranked higher)", group = "Rank change") |>
+  addLayersControl(overlayGroups = c(rule_levels, "Change (new method)",
+                                     "Change (old method)", "Rank change"),
+                   options = layersControlOptions(collapsed = FALSE)) |>
+  hideGroup(c("Change (old method)", "Rank change"))
 ```

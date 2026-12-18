@@ -1,6 +1,7 @@
 # Setup for the rapid workflow: install and attach packages, then source src/.
-# Run from the repo root. The Rmds read data/... paths, so the repo root needs a
-# `data` link to the shared data folder (see README.md).
+# Run from the repo root. The Rmds find the shared data folder with
+# npswavacore::wava_data_path(): a `data` link in the repo root, or the
+# wava.data_dir option or WAVA_DATA_DIR variable (see README.md).
 
 package_load <-
   function(x) {

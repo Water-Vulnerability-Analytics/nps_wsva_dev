@@ -4,6 +4,10 @@
 # no longer returns exactly what the old code did. Report it; don't regenerate
 # the golden file or loosen the comparison to make it pass.
 #
+# The few cases marked `baseline = "nps_wsva_dev"` (methods the team changed
+# on purpose) are compared with golden files made from this repo by
+# make_golden_current.R instead.
+#
 # Every skip names the case and what is missing. A service that is down is not
 # a skip: its error is reported as is. A failure also says what else has
 # changed since the golden run (R, packages, the data it reads, and any live
@@ -45,12 +49,12 @@ data_folder_reason <- function(case, missing) {
 }
 
 # What has changed since the golden files were made, other than src/:
-# R, package versions and the shared data, against golden_env.csv. Returns a
-# data frame with one row per change (`item`: "R", "package" or "data file";
-# `name`; `text`), or NULL without golden_env.csv. Shown only when a case
-# fails, to point at the cause.
-golden_env_changes <- function() {
-  env_file <- file.path(golden_dir, "golden_env.csv")
+# R, package versions and the shared data, against `env_file`
+# (golden_env.csv, or golden_env_current.csv for the nps_wsva_dev cases).
+# Returns a data frame with one row per change (`item`: "R", "package" or
+# "data file"; `name`; `text`), or NULL without the file. Shown only when a
+# case fails, to point at the cause.
+golden_env_changes <- function(env_file) {
   if (!file.exists(env_file)) return(NULL)
   env <- utils::read.csv(env_file, stringsAsFactors = FALSE)
   now <- vapply(seq_len(nrow(env)), function(i) {
@@ -74,21 +78,27 @@ golden_env_changes <- function() {
 
 # Worked out on the first failure only, and kept for the rest: the checksums
 # read every file the data cases use (the LOCA2 folders are several GB each).
-# testthat only evaluates `info` when an expectation fails.
+# testthat only evaluates `info` when an expectation fails. One per baseline,
+# each against its own environment file.
+env_files <- c(old = "golden_env.csv",
+               nps_wsva_dev = "golden_env_current.csv")
 env_cache <- new.env()
-env_changes <- function() {
-  if (!exists("value", envir = env_cache, inherits = FALSE)) {
-    assign("value", golden_env_changes(), envir = env_cache)
+env_changes <- function(baseline) {
+  if (!exists(baseline, envir = env_cache, inherits = FALSE)) {
+    assign(baseline,
+           golden_env_changes(file.path(golden_dir, env_files[[baseline]])),
+           envir = env_cache)
   }
-  get("value", envir = env_cache, inherits = FALSE)
+  get(baseline, envir = env_cache, inherits = FALSE)
 }
 
 # The text added to a failure: what changed that this case depends on
 failure_info <- function(case) {
-  all_changes <- env_changes()
+  baseline <- golden_baseline(case)
+  all_changes <- env_changes(baseline)
   if (is.null(all_changes)) {
-    info <- paste("no golden_env.csv, so R, package versions and data files",
-                  "can't be compared with the golden run")
+    info <- paste("no", env_files[[baseline]], "so R, package versions and",
+                  "data files can't be compared with the golden run")
   } else {
     changes <- all_changes[all_changes$item != "data file" |
                              all_changes$name %in% case$reads, ]
@@ -107,11 +117,14 @@ failure_info <- function(case) {
 }
 
 for (case in golden_cases) {
-  test_that(paste("golden:", case$id, "matches the old code"), {
+  current <- golden_baseline(case) == "nps_wsva_dev"
+  test_that(paste("golden:", case$id,
+                  if (current) "matches its nps_wsva_dev baseline" else "matches the old code"), {
     golden_file <- file.path(golden_dir, paste0(case$id, ".rds"))
     skip_if_not(file.exists(golden_file),
                 paste0(case$id, ": golden file missing: ", golden_file,
-                       "; run tests/testthat/fixtures/make_golden.R"))
+                       "; run tests/testthat/fixtures/",
+                       if (current) "make_golden_current.R" else "make_golden.R"))
     if ("data" %in% case$needs) {
       missing <- case$reads[!file.exists(npswavacore::wava_data_path(case$reads))]
       skip_if(length(missing) > 0, data_folder_reason(case, missing))
